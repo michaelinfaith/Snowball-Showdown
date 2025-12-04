@@ -1,3 +1,4 @@
+
 import { GoogleGenAI, Type } from "@google/genai";
 import { LevelConfig, Obstacle } from "../types";
 import { OBS_TREE_COLOR, OBS_ROCK_COLOR, OBS_SNOW_COLOR } from "../constants";
@@ -58,6 +59,7 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
     prompt += `
     - As the level number increases, make the layout trickier.
     - Levels > 3 should introduce 'chaos'.
+    - Levels > 7 MUST start including 'Abominable Snowmen' in the enemy description implicitly by setting composition to 'chaos'.
     `;
   }
 
@@ -88,13 +90,18 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
         id: `obs-${index}`
       };
     });
+    
+    // Ramping difficulty for spawn rate
+    // Start slow (2000ms), get faster but cap at 400ms.
+    // Swarm levels might need faster spawn rates handled in GameCanvas, but here is base.
+    const spawnRate = Math.max(500, 2000 - (levelNumber * 150));
 
     return {
       levelNumber,
       themeName: data.themeName,
       description: data.description,
       obstacles,
-      enemySpawnRate: Math.max(400, 1800 - (levelNumber * 100)),
+      enemySpawnRate: spawnRate,
       enemySpeedMultiplier: data.enemySpeedMultiplier || 1,
       bossMessage: data.bossMessage,
       enemyComposition: data.enemyComposition || 'mixed',

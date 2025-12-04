@@ -1,5 +1,8 @@
+
 // Simple synthesizer for game sound effects to avoid external asset dependencies
 let audioCtx: AudioContext | null = null;
+let musicInterval: number | null = null;
+let musicNoteIndex = 0;
 
 export const initAudio = () => {
   if (!audioCtx) {
@@ -10,7 +13,60 @@ export const initAudio = () => {
   }
 };
 
-type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce';
+export const startMusic = () => {
+  if (musicInterval) return;
+  initAudio();
+  if (!audioCtx) return;
+
+  // Simple bassline / march
+  const melody = [
+    { f: 110, d: 0.2 }, { f: 0, d: 0.2 }, { f: 110, d: 0.2 }, { f: 130, d: 0.2 },
+    { f: 146, d: 0.4 }, { f: 130, d: 0.2 }, { f: 110, d: 0.2 },
+    { f: 98, d: 0.2 }, { f: 0, d: 0.2 }, { f: 98, d: 0.2 }, { f: 110, d: 0.2 },
+    { f: 130, d: 0.4 }, { f: 110, d: 0.2 }, { f: 98, d: 0.2 }
+  ];
+
+  musicNoteIndex = 0;
+  
+  // Play a note every 250ms approximately (120 BPMish eighth notes)
+  musicInterval = window.setInterval(() => {
+    if (!audioCtx) return;
+    const note = melody[musicNoteIndex % melody.length];
+    musicNoteIndex++;
+
+    if (note.f > 0) {
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = note.f;
+      
+      // Low pass for "muffled" winter sound
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 400;
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + note.d);
+
+      osc.start(now);
+      osc.stop(now + note.d);
+    }
+  }, 250);
+};
+
+export const stopMusic = () => {
+  if (musicInterval) {
+    clearInterval(musicInterval);
+    musicInterval = null;
+  }
+};
+
+type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce' | 'squish' | 'ho_ho_ho';
 
 export const playSound = (type: SoundType) => {
   if (!audioCtx) return;
@@ -66,6 +122,27 @@ export const playSound = (type: SoundType) => {
       gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
       osc.start(now);
       osc.stop(now + 0.15);
+      break;
+
+    case 'squish':
+      // Wet squish (Sawtooth with filter sweep)
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(200, now);
+      osc.frequency.linearRampToValueAtTime(50, now + 0.2);
+      
+      const squishFilter = audioCtx.createBiquadFilter();
+      squishFilter.type = 'lowpass';
+      squishFilter.frequency.setValueAtTime(800, now);
+      squishFilter.frequency.exponentialRampToValueAtTime(100, now + 0.2);
+      
+      osc.disconnect();
+      osc.connect(squishFilter);
+      squishFilter.connect(gainNode);
+
+      gainNode.gain.setValueAtTime(0.1, now);
+      gainNode.gain.linearRampToValueAtTime(0, now + 0.2);
+      osc.start(now);
+      osc.stop(now + 0.2);
       break;
 
     case 'spawn':
@@ -168,6 +245,38 @@ export const playSound = (type: SoundType) => {
       gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
       osc.start(now);
       osc.stop(now + 0.3);
+      break;
+
+    case 'ho_ho_ho':
+      // Deep voice
+      osc.disconnect();
+      const syllables = [120, 100, 80]; // Frequencies descending
+      syllables.forEach((freq, i) => {
+          const o = audioCtx!.createOscillator();
+          const g = audioCtx!.createGain();
+          o.type = 'sine';
+          o.frequency.value = freq;
+          
+          // Deep filter
+          const filter = audioCtx!.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = 300;
+
+          o.connect(filter);
+          filter.connect(g);
+          g.connect(audioCtx!.destination);
+          
+          const start = now + i * 0.4;
+          g.gain.setValueAtTime(0.2, start);
+          g.gain.exponentialRampToValueAtTime(0.01, start + 0.3);
+          
+          // Pitch drop per syllable
+          o.frequency.setValueAtTime(freq, start);
+          o.frequency.exponentialRampToValueAtTime(freq * 0.8, start + 0.3);
+
+          o.start(start);
+          o.stop(start + 0.35);
+      });
       break;
   }
 };

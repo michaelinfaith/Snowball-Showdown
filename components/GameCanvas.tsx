@@ -1,3 +1,4 @@
+
 import React, { useRef, useEffect, useCallback } from 'react';
 import { 
   CANVAS_WIDTH, 
@@ -20,6 +21,7 @@ import {
   REINDEER_TELEPORT_COOLDOWN,
   REINDEER_LASER_COOLDOWN,
   REINDEER_LASER_SPEED,
+  REINDEER_AIM_DELAY,
   SCORE_PER_KILL,
   BASE_KILLS_NEEDED,
   KILLS_INCREASE_PER_LEVEL,
@@ -28,6 +30,7 @@ import {
   BOSS_HP_BASE,
   BOSS_SPEED,
   BOSS_ATTACK_COOLDOWN,
+  BOSS_VOICE_COOLDOWN,
   BELL_RADIUS,
   BELL_SPEED,
   BELL_COLOR,
@@ -35,14 +38,24 @@ import {
   OBS_TREE_COLOR,
   OBS_ROCK_COLOR,
   OBS_SNOW_COLOR,
-  SCORE_BOSS_KILL
+  SCORE_BOSS_KILL,
+  YETI_COLOR,
+  YETI_HP,
+  YETI_POOP_COOLDOWN,
+  YETI_RADIUS,
+  YETI_SPEED,
+  YETI_DODGE_COOLDOWN,
+  HAZARD_COLOR,
+  HAZARD_DAMAGE,
+  HAZARD_RADIUS
 } from '../constants';
-import { Player, Enemy, Projectile, GameStatus, LevelConfig } from '../types';
+import { Player, Enemy, Projectile, GameStatus, LevelConfig, PowerUpType } from '../types';
 import { playSound } from '../services/soundService';
 
 interface GameCanvasProps {
   status: GameStatus;
   levelConfig: LevelConfig | null;
+  activePowerups: PowerUpType[];
   onGameOver: (finalScore: number) => void;
   onLevelComplete: (score: number) => void;
   onScoreUpdate: (score: number) => void;
@@ -62,6 +75,7 @@ function circleCircle(x1: number, y1: number, r1: number, x2: number, y2: number
 const GameCanvas: React.FC<GameCanvasProps> = ({ 
   status, 
   levelConfig, 
+  activePowerups,
   onGameOver, 
   onLevelComplete,
   onScoreUpdate,
@@ -78,13 +92,15 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     velocity: { x: 0, y: 0 },
     hp: 3,
     maxHp: 3,
-    isDragging: false
+    isDragging: false,
+    lastHitTime: 0
   });
   
   const enemiesRef = useRef<Enemy[]>([]);
   const projectilesRef = useRef<Projectile[]>([]);
   const scoreRef = useRef(0);
   const killsThisLevelRef = useRef(0);
+  const yetisSpawnedRef = useRef(0);
   const lastShotTimeRef = useRef(0);
   const lastSpawnTimeRef = useRef(0);
   const animationFrameRef = useRef<number>(0);
@@ -97,32 +113,40 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
 
   // Initialize/Reset Game
   const initGame = useCallback(() => {
+    // Apply Vitality Powerups on init/level start if needed
+    const bonusHp = activePowerups.filter(p => p === 'VITALITY').length * 1;
+    const maxHp = 3 + bonusHp;
+    
     playerRef.current = {
       id: 'player',
       pos: { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 },
       radius: PLAYER_RADIUS,
       color: PLAYER_COLOR,
       velocity: { x: 0, y: 0 },
-      hp: 3,
-      maxHp: 3,
-      isDragging: false
+      hp: maxHp, 
+      maxHp: maxHp,
+      isDragging: false,
+      lastHitTime: 0
     };
     enemiesRef.current = [];
     projectilesRef.current = [];
     bossRef.current = null;
     lastShotTimeRef.current = performance.now();
     lastSpawnTimeRef.current = performance.now();
-    onHealthUpdate(3);
+    onHealthUpdate(maxHp);
     killsThisLevelRef.current = 0;
-  }, [onHealthUpdate]);
+    yetisSpawnedRef.current = 0;
+  }, [activePowerups, onHealthUpdate]);
 
   // Effect to handle Game Status changes
   useEffect(() => {
     if (status === GameStatus.PLAYING) {
-      if (enemiesRef.current.length === 0 && projectilesRef.current.length === 0 && playerRef.current.hp === 3 && !bossRef.current) {
+      if (enemiesRef.current.length === 0 && projectilesRef.current.length === 0 && !bossRef.current) {
+         // Reset Pos on level start
          playerRef.current.pos = { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 };
       }
       killsThisLevelRef.current = 0;
+      yetisSpawnedRef.current = 0;
       bossRef.current = null; // Reset boss ref for new level
       startLoop();
     } else {
@@ -132,21 +156,29 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
           projectilesRef.current = [];
           bossRef.current = null;
           playerRef.current.pos = { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 };
-          playerRef.current.hp = 3; 
-          onHealthUpdate(3);
+          
+          const bonusHp = activePowerups.filter(p => p === 'VITALITY').length * 1;
+          playerRef.current.maxHp = 3 + bonusHp;
+          if (playerRef.current.hp < playerRef.current.maxHp) {
+             playerRef.current.hp = Math.min(playerRef.current.maxHp, playerRef.current.hp + 1); // Heal 1 HP per level
+          }
+
+          playerRef.current.lastHitTime = 0;
+          onHealthUpdate(playerRef.current.hp);
       } else if (status === GameStatus.MENU) {
+          initGame(); // Reset everything
           scoreRef.current = 0;
       }
     }
     return () => stopLoop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+  }, [status, initGame]);
 
   const startLoop = () => {
     if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     const loop = (timestamp: number) => {
       update(timestamp);
-      draw();
+      draw(timestamp); // Pass timestamp to draw for flashing effects
       animationFrameRef.current = requestAnimationFrame(loop);
     };
     animationFrameRef.current = requestAnimationFrame(loop);
@@ -154,6 +186,21 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
 
   const stopLoop = () => {
     if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+  };
+
+  const takeDamage = (amount: number, timestamp: number) => {
+    // Invulnerability check (1000ms)
+    if (timestamp - (playerRef.current.lastHitTime || 0) < 1000) return;
+
+    playerRef.current.hp -= amount;
+    playerRef.current.lastHitTime = timestamp;
+    onHealthUpdate(playerRef.current.hp);
+    playSound('hit_player');
+    
+    if (playerRef.current.hp <= 0) {
+      playSound('game_over');
+      onGameOver(scoreRef.current);
+    }
   };
 
   const update = (timestamp: number) => {
@@ -168,12 +215,13 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         velocity: { x: 0, y: 0 },
         radius: BOSS_RADIUS,
         color: BOSS_COLOR,
-        hp: BOSS_HP_BASE, // Fixed 30 HP as requested
+        hp: BOSS_HP_BASE,
         maxHp: BOSS_HP_BASE,
         speed: BOSS_SPEED,
         type: 'boss_bells',
         lastShotTime: timestamp,
-        attackRange: 1000
+        attackRange: 1000,
+        lastVoiceLineTime: timestamp
       };
       enemiesRef.current.push(boss);
       bossRef.current = boss;
@@ -205,7 +253,10 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     }
 
     // 3. Player Auto-Throw
-    if (timestamp - lastShotTimeRef.current > SNOWBALL_COOLDOWN) {
+    let cooldown = SNOWBALL_COOLDOWN;
+    if (activePowerups.includes('RAPID_FIRE')) cooldown = 250;
+
+    if (timestamp - lastShotTimeRef.current > cooldown) {
       // Find nearest enemy (Prioritize Boss)
       let target: Enemy | null = null;
       if (bossRef.current) {
@@ -224,69 +275,103 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
       if (target) {
         const t = target as Enemy;
         const angle = Math.atan2(t.pos.y - playerRef.current.pos.y, t.pos.x - playerRef.current.pos.x);
-        const spread = (Math.random() - 0.5) * 0.1;
-        const velX = Math.cos(angle + spread) * SNOWBALL_SPEED;
-        const velY = Math.sin(angle + spread) * SNOWBALL_SPEED;
+        
+        const shotCount = activePowerups.includes('TRIPLE_SHOT') ? 3 : 1;
+        const spreadAngle = 0.2; // radians
 
-        projectilesRef.current.push({
-          id: `proj-p-${timestamp}`,
-          pos: { x: playerRef.current.pos.x, y: playerRef.current.pos.y },
-          velocity: { x: velX, y: velY },
-          radius: SNOWBALL_RADIUS,
-          color: SNOWBALL_COLOR,
-          damage: 1,
-          fromPlayer: true,
-          createdAt: timestamp
-        });
+        for(let i=0; i<shotCount; i++) {
+           let fireAngle = angle;
+           if (shotCount === 3) fireAngle = angle + (i - 1) * spreadAngle;
+
+           const spread = (Math.random() - 0.5) * 0.05;
+           const velX = Math.cos(fireAngle + spread) * SNOWBALL_SPEED;
+           const velY = Math.sin(fireAngle + spread) * SNOWBALL_SPEED;
+
+           projectilesRef.current.push({
+             id: `proj-p-${timestamp}-${i}`,
+             pos: { x: playerRef.current.pos.x, y: playerRef.current.pos.y },
+             velocity: { x: velX, y: velY },
+             radius: SNOWBALL_RADIUS,
+             color: SNOWBALL_COLOR,
+             damage: 1,
+             fromPlayer: true,
+             createdAt: timestamp
+           });
+        }
+        
         playSound('throw');
         lastShotTimeRef.current = timestamp;
       }
     }
 
-    // 4. Spawn Minions (Disable on Boss Levels for now, or slow down)
+    // 4. Spawn Minions
     if (!levelConfig.isBossLevel && timestamp - lastSpawnTimeRef.current > levelConfig.enemySpawnRate) {
-      const edge = Math.floor(Math.random() * 4);
-      let ex = 0, ey = 0;
-      switch(edge) {
-        case 0: ex = Math.random() * CANVAS_WIDTH; ey = -ENEMY_RADIUS; break;
-        case 1: ex = CANVAS_WIDTH + ENEMY_RADIUS; ey = Math.random() * CANVAS_HEIGHT; break;
-        case 2: ex = Math.random() * CANVAS_WIDTH; ey = CANVAS_HEIGHT + ENEMY_RADIUS; break;
-        case 3: ex = -ENEMY_RADIUS; ey = Math.random() * CANVAS_HEIGHT; break;
-      }
-
-      const rand = Math.random();
-      let type: 'snowman' | 'bad_kid' | 'reindeer' = 'snowman';
+      // Swarm Logic: Chance to spawn multiple
+      const count = Math.random() > 0.7 ? 2 : 1;
       
-      const comp = levelConfig.enemyComposition;
-      
-      if (comp === 'chaos') {
-         if (rand > 0.8) type = 'reindeer';
-         else if (rand > 0.5) type = 'bad_kid';
-      } else if (comp === 'range') {
-        type = rand > 0.3 ? 'bad_kid' : 'snowman';
-      } else if (comp === 'mixed') {
-        type = rand > 0.7 ? 'bad_kid' : 'snowman';
+      for(let i=0; i<count; i++) {
+          const edge = Math.floor(Math.random() * 4);
+          let ex = 0, ey = 0;
+          switch(edge) {
+            case 0: ex = Math.random() * CANVAS_WIDTH; ey = -ENEMY_RADIUS; break;
+            case 1: ex = CANVAS_WIDTH + ENEMY_RADIUS; ey = Math.random() * CANVAS_HEIGHT; break;
+            case 2: ex = Math.random() * CANVAS_WIDTH; ey = CANVAS_HEIGHT + ENEMY_RADIUS; break;
+            case 3: ex = -ENEMY_RADIUS; ey = Math.random() * CANVAS_HEIGHT; break;
+          }
+
+          // Offset slightly if multiple
+          ex += (Math.random() - 0.5) * 40;
+          ey += (Math.random() - 0.5) * 40;
+
+          const rand = Math.random();
+          let type: Enemy['type'] = 'snowman';
+          const comp = levelConfig.enemyComposition;
+          
+          if (comp === 'chaos') {
+             if (rand > 0.85) type = 'reindeer';
+             else if (rand > 0.7 && levelConfig.levelNumber > 7) {
+                // Intro level logic for Yeti
+                if (levelConfig.levelNumber === 8 && yetisSpawnedRef.current >= 1) {
+                   type = 'snowman'; // Fallback if cap reached
+                } else {
+                   type = 'abominable';
+                }
+             }
+             else if (rand > 0.5) type = 'bad_kid';
+          } else if (comp === 'range') {
+            type = rand > 0.3 ? 'bad_kid' : 'snowman';
+          } else if (comp === 'mixed') {
+            type = rand > 0.7 ? 'bad_kid' : 'snowman';
+          }
+
+          if (type === 'abominable') yetisSpawnedRef.current++;
+
+          let speed = ENEMY_BASE_SPEED;
+          let color = ENEMY_COLOR;
+          let maxHp = 1;
+          
+          if (type === 'bad_kid') { speed = BAD_KID_SPEED; color = BAD_KID_COLOR; }
+          if (type === 'reindeer') { speed = REINDEER_SPEED; color = REINDEER_COLOR; maxHp = 2; }
+          if (type === 'abominable') { speed = YETI_SPEED; color = YETI_COLOR; maxHp = YETI_HP; }
+
+          enemiesRef.current.push({
+            id: `enemy-${timestamp}-${i}`,
+            pos: { x: ex, y: ey },
+            velocity: { x: 0, y: 0 },
+            radius: type === 'abominable' ? YETI_RADIUS : ENEMY_RADIUS,
+            color: color,
+            hp: maxHp,
+            maxHp: maxHp,
+            speed: speed * levelConfig.enemySpeedMultiplier,
+            type: type,
+            lastShotTime: timestamp,
+            lastTeleportTime: timestamp,
+            lastActionTime: timestamp,
+            lastDodgeTime: 0,
+            attackRange: BAD_KID_RANGE,
+            movementOffset: {x: 0, y: 0}
+          });
       }
-
-      let speed = ENEMY_BASE_SPEED;
-      let color = ENEMY_COLOR;
-      if (type === 'bad_kid') { speed = BAD_KID_SPEED; color = BAD_KID_COLOR; }
-      if (type === 'reindeer') { speed = REINDEER_SPEED; color = REINDEER_COLOR; }
-
-      enemiesRef.current.push({
-        id: `enemy-${timestamp}`,
-        pos: { x: ex, y: ey },
-        velocity: { x: 0, y: 0 },
-        radius: ENEMY_RADIUS,
-        color: color,
-        hp: type === 'reindeer' ? 2 : 1,
-        maxHp: type === 'reindeer' ? 2 : 1,
-        speed: speed * levelConfig.enemySpeedMultiplier,
-        type: type,
-        lastShotTime: timestamp,
-        lastTeleportTime: timestamp,
-        attackRange: BAD_KID_RANGE
-      });
       playSound('spawn');
       lastSpawnTimeRef.current = timestamp;
     }
@@ -295,6 +380,22 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     for (let i = projectilesRef.current.length - 1; i >= 0; i--) {
       const p = projectilesRef.current[i];
       
+      // Stationary Hazard Logic
+      if (p.isHazard) {
+         if (timestamp - p.createdAt > 10000) { // 10s lifetime
+             projectilesRef.current.splice(i, 1);
+         }
+         // Collision with player
+         if (dist(p.pos.x, p.pos.y, playerRef.current.pos.x, playerRef.current.pos.y) < p.radius + playerRef.current.radius) {
+            takeDamage(HAZARD_DAMAGE, timestamp);
+            // Don't remove poop immediately? Or remove it "stepped in"?
+            // Let's remove it
+            projectilesRef.current.splice(i, 1);
+            playSound('squish');
+         }
+         continue; // Skip movement logic for Hazards
+      }
+
       // Update Position
       p.pos.x += p.velocity.x;
       p.pos.y += p.velocity.y;
@@ -336,9 +437,6 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
           if (p.bounces) {
             // Reflect off obstacle
             const normalAngle = Math.atan2(p.pos.y - obs.y, p.pos.x - obs.x);
-            // Simple reflection: reverse velocity based on normal approximately? 
-            // Better: just reverse fully for simplicity or reflect vector
-            // Let's just bounce away from center
             const speed = Math.sqrt(p.velocity.x ** 2 + p.velocity.y ** 2);
             p.velocity.x = Math.cos(normalAngle) * speed;
             p.velocity.y = Math.sin(normalAngle) * speed;
@@ -361,7 +459,7 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
           const e = enemiesRef.current[j];
           if (dist(p.pos.x, p.pos.y, e.pos.x, e.pos.y) < p.radius + e.radius) {
             projectilesRef.current.splice(i, 1);
-            e.hp -= 1;
+            e.hp -= p.damage;
             
             if (e.hp <= 0) {
               enemiesRef.current.splice(j, 1);
@@ -383,21 +481,9 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
       } else {
         // Enemy Projectile hits Player
         if (dist(p.pos.x, p.pos.y, playerRef.current.pos.x, playerRef.current.pos.y) < p.radius + playerRef.current.radius) {
-          if (!p.bounces) projectilesRef.current.splice(i, 1); // Bells go through player (or maybe not? "widthstand damage") - let's keep bouncing but deal damage once per hit frame (too harsh). Remove bell on hit? User said "bounce for 3 seconds". Usually this means they persist.
-          // To prevent instakill from persistent projectile, we need invincibility frames or remove it. 
-          // Let's remove the bell on hit to be fair to the kid.
-          if (p.bounces) projectilesRef.current.splice(i, 1); 
-          else projectilesRef.current.splice(i, 1);
-
-          playerRef.current.hp -= 1;
-          onHealthUpdate(playerRef.current.hp);
-          playSound('hit_player');
-          
-          if (playerRef.current.hp <= 0) {
-            playSound('game_over');
-            onGameOver(scoreRef.current);
-            return;
-          }
+          if (!p.bounces) projectilesRef.current.splice(i, 1); 
+          // If bouncing, we don't remove, but we only damage if not invulnerable (handled in takeDamage)
+          takeDamage(1, timestamp);
         }
       }
     }
@@ -414,6 +500,12 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
          const angle = Math.atan2(targetPos.y - e.pos.y, targetPos.x - e.pos.x);
          e.pos.x += Math.cos(angle) * e.speed;
          e.pos.y += Math.sin(angle) * e.speed;
+
+         // Random Voice Line
+         if (timestamp - (e.lastVoiceLineTime || 0) > BOSS_VOICE_COOLDOWN && Math.random() < 0.005) {
+             playSound('ho_ho_ho');
+             e.lastVoiceLineTime = timestamp;
+         }
 
          // Attack
          if (timestamp - e.lastShotTime > BOSS_ATTACK_COOLDOWN) {
@@ -459,7 +551,9 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
             attempts++;
            }
         }
-        if (timestamp - e.lastShotTime > REINDEER_LASER_COOLDOWN) {
+        // Shoot Logic - Added Aim Delay
+        const timeSinceTeleport = timestamp - (e.lastTeleportTime || 0);
+        if (timeSinceTeleport > REINDEER_AIM_DELAY && timestamp - e.lastShotTime > REINDEER_LASER_COOLDOWN) {
             const shotAngle = Math.atan2(playerRef.current.pos.y - e.pos.y, playerRef.current.pos.x - e.pos.x);
             projectilesRef.current.push({
               id: `laser-${e.id}-${timestamp}`,
@@ -476,20 +570,100 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
             e.lastShotTime = timestamp;
         }
       }
+      // --- Abominable Snowman (Yeti) Logic ---
+      else if (e.type === 'abominable') {
+          // Dodge incoming player projectiles
+          let dodgeX = 0;
+          let dodgeY = 0;
+          let isDodging = false;
+          
+          // Check for cooldown
+          const canDodge = timestamp - (e.lastDodgeTime || 0) > YETI_DODGE_COOLDOWN;
 
-      // --- Movement Steering (Common) ---
-      if (e.type !== 'boss_bells') {
-          // Basic movement (Seek, Strafe) - Reusing existing logic slightly modified
+          if (canDodge) {
+            for(const p of projectilesRef.current) {
+                if (p.fromPlayer && dist(p.pos.x, p.pos.y, e.pos.x, e.pos.y) < 150) {
+                    // Check if heading towards me
+                    const toEnemyX = e.pos.x - p.pos.x;
+                    const toEnemyY = e.pos.y - p.pos.y;
+                    const dot = p.velocity.x * toEnemyX + p.velocity.y * toEnemyY;
+                    
+                    if (dot > 0) { // It's moving towards me
+                        isDodging = true;
+                        // Move perpendicular
+                        dodgeX += -p.velocity.y;
+                        dodgeY += p.velocity.x;
+                        e.lastDodgeTime = timestamp; // Trigger cooldown
+                        break; // Only dodge one thing at a time
+                    }
+                }
+            }
+          }
+
+          let moveX = 0, moveY = 0;
+          
+          if (isDodging) {
+              moveX = dodgeX; moveY = dodgeY;
+          } else {
+             // Basic Seek
+             const angle = Math.atan2(playerRef.current.pos.y - e.pos.y, playerRef.current.pos.x - e.pos.x);
+             moveX = Math.cos(angle) * e.speed;
+             moveY = Math.sin(angle) * e.speed;
+          }
+
+          // Poop Logic
+          if (timestamp - (e.lastActionTime || 0) > YETI_POOP_COOLDOWN) {
+             projectilesRef.current.push({
+                 id: `poop-${e.id}-${timestamp}`,
+                 pos: { x: e.pos.x, y: e.pos.y },
+                 velocity: { x: 0, y: 0 },
+                 radius: HAZARD_RADIUS,
+                 color: HAZARD_COLOR,
+                 damage: HAZARD_DAMAGE,
+                 fromPlayer: false,
+                 isHazard: true,
+                 createdAt: timestamp
+             });
+             playSound('squish');
+             e.lastActionTime = timestamp;
+          }
+
+          // Normalize Speed
+          const ts = Math.sqrt(moveX*moveX + moveY*moveY);
+          if (ts > 0) {
+             moveX = (moveX/ts) * e.speed * (isDodging ? 2.5 : 1); // Dash when dodging
+             moveY = (moveY/ts) * e.speed * (isDodging ? 2.5 : 1);
+          }
+          e.pos.x += moveX;
+          e.pos.y += moveY;
+      }
+
+      // --- Standard Movement (Snowman & Bad Kid) ---
+      if (e.type !== 'boss_bells' && e.type !== 'reindeer' && e.type !== 'abominable') {
+          // Basic movement (Seek, Strafe)
           let moveX = 0, moveY = 0;
           const angle = Math.atan2(playerRef.current.pos.y - e.pos.y, playerRef.current.pos.x - e.pos.x);
           
-          if (e.type === 'bad_kid' && dToPlayer < e.attackRange) {
-            moveX = Math.cos(angle + Math.PI/2) * e.speed * 0.5;
-            moveY = Math.sin(angle + Math.PI/2) * e.speed * 0.5;
-          } else if (e.type !== 'reindeer') { // Reindeer moves differently or same? Assuming seek for now if not teleporting
-             moveX = Math.cos(angle) * e.speed;
-             moveY = Math.sin(angle) * e.speed;
+          if (e.type === 'bad_kid') {
+            // Jitter/Twitchy movement
+            if (!e.movementOffset || Math.random() < 0.05) {
+                // Change jitter vector occasionally
+                e.movementOffset = {
+                    x: (Math.random() - 0.5) * 2,
+                    y: (Math.random() - 0.5) * 2
+                };
+            }
+            if (dToPlayer < e.attackRange) {
+               // Strafe + Jitter
+               moveX = Math.cos(angle + Math.PI/2) * e.speed * 0.5 + e.movementOffset.x;
+               moveY = Math.sin(angle + Math.PI/2) * e.speed * 0.5 + e.movementOffset.y;
+            } else {
+               // Rush + Jitter
+               moveX = Math.cos(angle) * e.speed + e.movementOffset.x;
+               moveY = Math.sin(angle) * e.speed + e.movementOffset.y;
+            }
           } else {
+             // Snowman - Simple Zombie Swarm
              moveX = Math.cos(angle) * e.speed;
              moveY = Math.sin(angle) * e.speed;
           }
@@ -504,13 +678,14 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
                moveY += (e.pos.y - obs.y)/d * force * 3;
             }
           }
-          // Separation
+          // Separation (Reduced for Snowmen to allow swarming)
+          const separationWeight = e.type === 'snowman' ? 0.02 : 0.05;
           enemiesRef.current.forEach((other, idx) => {
             if (i !== idx && other.type !== 'boss_bells') {
               const d = dist(e.pos.x, e.pos.y, other.pos.x, other.pos.y);
               if (d < e.radius * 2) {
-                 moveX += (e.pos.x - other.pos.x) * 0.05;
-                 moveY += (e.pos.y - other.pos.y) * 0.05;
+                 moveX += (e.pos.x - other.pos.x) * separationWeight;
+                 moveY += (e.pos.y - other.pos.y) * separationWeight;
               }
             }
           });
@@ -560,22 +735,12 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         if (e.type !== 'boss_bells') {
            enemiesRef.current.splice(i, 1);
         }
-        playerRef.current.hp -= 1;
-        onHealthUpdate(playerRef.current.hp);
-        playSound('hit_player');
-        
-        if (playerRef.current.hp <= 0) {
-          playSound('game_over');
-          onGameOver(scoreRef.current);
-          return;
-        }
+        takeDamage(1, timestamp);
       }
     }
 
     // Check Win Condition
     if (levelConfig.isBossLevel) {
-       // Win if boss is defeated (bossRef becomes null and removed from array)
-       // We check enemies array just to be sure
        const hasBoss = enemiesRef.current.some(e => e.type === 'boss_bells');
        if (!hasBoss && bossRef.current === null && enemiesRef.current.length === 0) { // Clean sweep
            onLevelComplete(scoreRef.current);
@@ -589,15 +754,31 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     }
   };
 
-  const draw = () => {
+  const draw = (timestamp: number) => {
     const canvas = canvasRef.current;
     if (!canvas || !levelConfig) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-    ctx.fillStyle = '#f1f5f9';
+    
+    // Draw Background
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.5)'; // Transparent white for backdrop
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    
+    // Damage Flash
+    const timeSinceHit = timestamp - (playerRef.current.lastHitTime || 0);
+    if (timeSinceHit < 200) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${0.3 * (1 - timeSinceHit/200)})`;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      // Shake
+      const shakeX = (Math.random() - 0.5) * 10;
+      const shakeY = (Math.random() - 0.5) * 10;
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
+    } else {
+      ctx.save();
+    }
     
     // Draw Safe Zone / Arena Center
     ctx.strokeStyle = 'rgba(59, 130, 246, 0.05)';
@@ -662,6 +843,16 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
          ctx.moveTo(p.pos.x, p.pos.y);
          ctx.lineTo(p.pos.x - p.velocity.x * 2, p.pos.y - p.velocity.y * 2); 
          ctx.stroke();
+      } else if (p.isHazard) {
+         // Poop
+         ctx.fillStyle = p.color;
+         ctx.beginPath();
+         ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
+         ctx.fill();
+         ctx.fillStyle = '#552508'; // darker spot
+         ctx.beginPath();
+         ctx.arc(p.pos.x - 2, p.pos.y - 2, 3, 0, Math.PI * 2);
+         ctx.fill();
       } else {
          ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
          ctx.fillStyle = p.color;
@@ -701,7 +892,7 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
          ctx.fillRect(e.pos.x - 8, e.pos.y, 16, 10);
 
          // Boss HP Bar (Above Head)
-         const hpPct = e.hp / e.maxHp;
+         const hpPct = Math.max(0, e.hp / e.maxHp);
          ctx.fillStyle = 'black';
          ctx.fillRect(e.pos.x - 30, e.pos.y - e.radius - 20, 60, 8);
          ctx.fillStyle = '#ef4444';
@@ -727,21 +918,89 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.arc(e.pos.x, e.pos.y + 2, 3, 0, Math.PI * 2);
         ctx.fill();
 
+      } else if (e.type === 'abominable') {
+        // Yeti Legs
+        ctx.fillStyle = e.color;
+        ctx.beginPath();
+        ctx.ellipse(e.pos.x - 10, e.pos.y + 15, 8, 12, 0, 0, Math.PI*2);
+        ctx.ellipse(e.pos.x + 10, e.pos.y + 15, 8, 12, 0, 0, Math.PI*2);
+        ctx.fill();
+
+        // Yeti Render
+        ctx.beginPath();
+        ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
+        ctx.fillStyle = e.color; // Fur color
+        ctx.fill();
+        
+        // Fur Texture
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1;
+        for(let k=0; k<6; k++) {
+            const angle = k * (Math.PI/3);
+            ctx.beginPath();
+            ctx.moveTo(e.pos.x + Math.cos(angle)*e.radius*0.5, e.pos.y + Math.sin(angle)*e.radius*0.5);
+            ctx.lineTo(e.pos.x + Math.cos(angle)*e.radius*1.1, e.pos.y + Math.sin(angle)*e.radius*1.1);
+            ctx.stroke();
+        }
+
+        // Angry Face
+        ctx.fillStyle = '#1e293b';
+        // Eyes
+        ctx.beginPath();
+        ctx.arc(e.pos.x - 8, e.pos.y - 5, 3, 0, Math.PI*2);
+        ctx.arc(e.pos.x + 8, e.pos.y - 5, 3, 0, Math.PI*2);
+        ctx.fill();
+        // Mouth
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(e.pos.x - 10, e.pos.y + 10);
+        ctx.lineTo(e.pos.x - 5, e.pos.y + 5);
+        ctx.lineTo(e.pos.x + 5, e.pos.y + 12);
+        ctx.lineTo(e.pos.x + 10, e.pos.y + 5);
+        ctx.stroke();
+
       } else if (e.type === 'snowman') {
+        // Updated Snowman Render
+        // Stroke
+        ctx.strokeStyle = '#cbd5e1'; // slate-300
+        ctx.lineWidth = 1.5;
+        
+        // Bottom Body
         ctx.beginPath();
         ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
         ctx.fillStyle = e.color;
         ctx.fill();
+        ctx.stroke();
+
+        // Top Head
         ctx.beginPath();
         ctx.arc(e.pos.x, e.pos.y - e.radius * 0.8, e.radius * 0.7, 0, Math.PI * 2);
         ctx.fillStyle = e.color;
         ctx.fill();
-        ctx.fillStyle = '#f97316'; // Carrot
+        ctx.stroke();
+
+        // Eyes (Black)
+        ctx.fillStyle = 'black';
+        ctx.beginPath();
+        ctx.arc(e.pos.x - 4, e.pos.y - e.radius * 0.9, 1.5, 0, Math.PI*2);
+        ctx.arc(e.pos.x + 4, e.pos.y - e.radius * 0.9, 1.5, 0, Math.PI*2);
+        ctx.fill();
+
+        // Carrot Nose (Orange)
+        ctx.fillStyle = '#f97316';
         ctx.beginPath();
         ctx.moveTo(e.pos.x, e.pos.y - e.radius * 0.8 + 2);
         ctx.lineTo(e.pos.x + 8, e.pos.y - e.radius * 0.8 + 4);
         ctx.lineTo(e.pos.x, e.pos.y - e.radius * 0.8 + 6);
         ctx.fill();
+
+        // Top Hat
+        ctx.fillStyle = '#0f172a'; // Slate 900
+        // Brim
+        ctx.fillRect(e.pos.x - 10, e.pos.y - e.radius * 1.5, 20, 3);
+        // Top
+        ctx.fillRect(e.pos.x - 7, e.pos.y - e.radius * 1.5 - 12, 14, 12);
 
       } else {
         // Bad Kid
@@ -764,35 +1023,44 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // Draw Player
     const p = playerRef.current;
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
-    ctx.beginPath();
-    ctx.ellipse(p.pos.x, p.pos.y + p.radius, p.radius, p.radius * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
     
-    ctx.beginPath();
-    ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.fill();
-    
-    ctx.fillStyle = '#ef4444'; // Hat
-    ctx.beginPath();
-    ctx.arc(p.pos.x, p.pos.y - 5, p.radius, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath(); // Pom pom
-    ctx.arc(p.pos.x, p.pos.y - p.radius - 2, 4, 0, Math.PI*2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
+    // Flicker if invulnerable
+    if (timeSinceHit < 1000 && Math.floor(timestamp / 50) % 2 === 0) {
+       // Skip drawing player for flicker effect
+    } else {
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.beginPath();
+        ctx.ellipse(p.pos.x, p.pos.y + p.radius, p.radius, p.radius * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.beginPath();
+        ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        
+        // Hat changes with rapid fire powerup? 
+        ctx.fillStyle = activePowerups.includes('RAPID_FIRE') ? '#f59e0b' : '#ef4444'; // Amber hat if rapid fire
+        ctx.beginPath();
+        ctx.arc(p.pos.x, p.pos.y - 5, p.radius, Math.PI, 0);
+        ctx.fill();
+        ctx.beginPath(); // Pom pom
+        ctx.arc(p.pos.x, p.pos.y - p.radius - 2, 4, 0, Math.PI*2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
 
-    if (p.isDragging) {
-      ctx.strokeStyle = 'rgba(59, 130, 246, 0.3)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath();
-      ctx.moveTo(p.pos.x, p.pos.y);
-      ctx.lineTo(mouseRef.current.x, mouseRef.current.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+        if (p.isDragging) {
+          ctx.strokeStyle = 'rgba(59, 130, 246, 0.3)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(p.pos.x, p.pos.y);
+          ctx.lineTo(mouseRef.current.x, mouseRef.current.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
     }
+
+    ctx.restore(); // Restore from shake/flash
 
     // Top UI for Boss Level
     if (levelConfig.isBossLevel && bossRef.current) {
@@ -819,10 +1087,12 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
   const handlePointerDown = (e: React.PointerEvent) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const scaleX = CANVAS_WIDTH / rect.width;
+    const scaleY = CANVAS_HEIGHT / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
     
-    if (dist(x, y, playerRef.current.pos.x, playerRef.current.pos.y) < PLAYER_RADIUS * 3) {
+    if (dist(x, y, playerRef.current.pos.x, playerRef.current.pos.y) < PLAYER_RADIUS * 4) { // Larger grab radius
       playerRef.current.isDragging = true;
       mouseRef.current = { x, y, isDown: true };
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -832,8 +1102,10 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
   const handlePointerMove = (e: React.PointerEvent) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const scaleX = CANVAS_WIDTH / rect.width;
+    const scaleY = CANVAS_HEIGHT / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
     mouseRef.current = { x, y, isDown: mouseRef.current.isDown };
   };
 
@@ -847,11 +1119,15 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
       ref={canvasRef}
       width={CANVAS_WIDTH}
       height={CANVAS_HEIGHT}
-      className="rounded-xl shadow-2xl bg-slate-100 cursor-crosshair border-4 border-slate-200 touch-none"
+      className="rounded-xl shadow-2xl bg-white cursor-crosshair border-4 border-slate-200 touch-none"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
+      style={{
+        maxWidth: '100%',
+        maxHeight: '100%',
+      }}
     />
   );
 };

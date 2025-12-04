@@ -1,3 +1,4 @@
+
 export const CANVAS_WIDTH = 800;
 export const CANVAS_HEIGHT = 600;
 
@@ -18,13 +19,22 @@ export const REINDEER_COLOR = '#92400e'; // Amber 800 (Brown)
 export const REINDEER_SPEED = 0.8; // Slow walker
 export const REINDEER_TELEPORT_COOLDOWN = 4000;
 export const REINDEER_LASER_COOLDOWN = 2500;
+export const REINDEER_AIM_DELAY = 1500; // Time after spawning/teleporting before they can shoot
 export const REINDEER_LASER_SPEED = 15;
+
+export const YETI_COLOR = '#e2e8f0'; // Slate 200 (Furry White)
+export const YETI_RADIUS = 28;
+export const YETI_SPEED = 1.0;
+export const YETI_HP = 5;
+export const YETI_POOP_COOLDOWN = 3000;
+export const YETI_DODGE_COOLDOWN = 2000; // Can only dodge once every 2s
 
 export const BOSS_RADIUS = 40;
 export const BOSS_COLOR = '#ef4444'; // Red 500
 export const BOSS_HP_BASE = 30;
 export const BOSS_SPEED = 0.8;
 export const BOSS_ATTACK_COOLDOWN = 2500;
+export const BOSS_VOICE_COOLDOWN = 5000; // Min time between ho ho hos
 
 export const BELL_RADIUS = 12;
 export const BELL_SPEED = 6;
@@ -35,6 +45,10 @@ export const SNOWBALL_RADIUS = 5;
 export const SNOWBALL_COLOR = '#e2e8f0'; // Slate 200
 export const SNOWBALL_SPEED = 7;
 export const SNOWBALL_COOLDOWN = 400; // ms
+
+export const HAZARD_RADIUS = 10;
+export const HAZARD_COLOR = '#78350f'; // Amber 900 (Poop)
+export const HAZARD_DAMAGE = 1;
 
 export const SCORE_PER_KILL = 100;
 export const SCORE_BOSS_KILL = 5000;

@@ -1,3 +1,4 @@
+
 export interface Vector2D {
   x: number;
   y: number;
@@ -15,9 +16,10 @@ export interface Player extends Entity {
   hp: number;
   maxHp: number;
   isDragging: boolean;
+  lastHitTime?: number; // For invulnerability frames and damage flash
 }
 
-export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells';
+export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells' | 'abominable';
 
 export interface Enemy extends Entity {
   hp: number;
@@ -26,7 +28,11 @@ export interface Enemy extends Entity {
   type: EnemyType;
   lastShotTime: number; 
   lastTeleportTime?: number; // For Reindeer
+  lastActionTime?: number; // For generic actions (e.g., Poop)
+  lastDodgeTime?: number; // For Yeti dodge cooldown
+  lastVoiceLineTime?: number; // For Boss Ho Ho Ho
   attackRange: number;
+  movementOffset?: Vector2D; // For Bad Kid jitter
 }
 
 export interface Projectile extends Entity {
@@ -34,6 +40,7 @@ export interface Projectile extends Entity {
   fromPlayer: boolean;
   isLaser?: boolean; // Fast, glowing projectile
   bounces?: boolean; // For boss bells
+  isHazard?: boolean; // Stationary hazard (Poop)
   createdAt: number; // For tracking duration
 }
 
@@ -57,10 +64,19 @@ export interface LevelConfig {
   isBossLevel: boolean;
 }
 
+export type PowerUpType = 'RAPID_FIRE' | 'TRIPLE_SHOT' | 'VITALITY';
+
 export enum GameStatus {
   MENU = 'MENU',
   LOADING_LEVEL = 'LOADING_LEVEL',
   PLAYING = 'PLAYING',
   GAME_OVER = 'GAME_OVER',
   VICTORY = 'VICTORY'
+}
+
+export interface LeaderboardEntry {
+  name: string;
+  score: number;
+  level: number;
+  date: string;
 }
