@@ -1,6 +1,6 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
-import { LevelConfig, Obstacle } from "../types";
+import { LevelConfig, Obstacle, IcePatch } from "../types";
 import { OBS_TREE_COLOR, OBS_ROCK_COLOR, OBS_SNOW_COLOR } from "../constants";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -24,6 +24,20 @@ const levelSchema = {
         required: ["x", "y", "radius", "type"],
       },
     },
+    icePatches: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          x: { type: Type.NUMBER },
+          y: { type: Type.NUMBER },
+          radiusX: { type: Type.NUMBER, description: "Width radius of ice patch" },
+          radiusY: { type: Type.NUMBER, description: "Height radius of ice patch" },
+          rotation: { type: Type.NUMBER, description: "Rotation in radians" }
+        },
+        required: ["x", "y", "radiusX", "radiusY", "rotation"]
+      }
+    },
     enemySpeedMultiplier: { type: Type.NUMBER, description: "Speed multiplier between 0.8 and 2.0" },
     bossMessage: { type: Type.STRING, description: "A taunting message from the snowmen leader." },
     enemyComposition: { type: Type.STRING, enum: ['mixed', 'rush', 'range', 'chaos'], description: "The type of enemy wave strategy." }
@@ -35,31 +49,52 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
   const model = "gemini-2.5-flash";
   const isBossLevel = levelNumber % 7 === 0;
   
+  // Difficulty dampening
+  // Levels 8, 9, 10 should be easier than 7.
+  // Levels 15, 16 should be easier than 14.
+  let difficultyContext = "";
+  if (levelNumber === 8 || levelNumber === 9 || levelNumber === 10) {
+      difficultyContext = "RESET DIFFICULTY! This is the start of a new act. Enemies should be slower and fewer.";
+  } else if (levelNumber === 15 || levelNumber === 16) {
+      difficultyContext = "RESET DIFFICULTY! New act began. Reset speed multiplier to 1.0.";
+  }
+
   let prompt = `
     Generate a layout for Level ${levelNumber} of a top-down snowball fighting game.
     The game canvas size is 800x600.
     The player starts at the center (400, 300).
+    ${difficultyContext}
     
     Rules:
     1. Generate between ${isBossLevel ? '2 and 5' : '4 and 12'} Circular Obstacles.
-    2. Obstacles MUST NOT overlap with the player's start zone (keep clear radius of 150px around 400,300).
-    3. Ensure obstacles stay strictly within bounds.
-    4. Obstacle types must be 'tree', 'rock', or 'snow'.
-    5. Provide a witty 'bossMessage'.
+    2. Generate between 1 and 4 Ice Patches (slippery zones).
+    3. Obstacles MUST NOT overlap with the player's start zone (keep clear radius of 150px around 400,300).
+    4. Ensure obstacles stay strictly within bounds.
+    5. Obstacle types must be 'tree', 'rock', or 'snow'.
+    6. Provide a witty 'bossMessage'.
   `;
 
   if (isBossLevel) {
-    prompt += `
-    THIS IS A BOSS LEVEL!
-    - The theme should be ominous and grand (e.g., "The Gingerbread Citadel", "Krampus's Courtyard").
-    - Fewer obstacles to allow room for the boss fight.
-    - Description should hype up the boss fight.
-    `;
+    if (levelNumber === 14) {
+       prompt += `
+       THIS IS A LEVEL 14 BOSS LEVEL!
+       - The theme is "Santa's Workshop Gone Wrong".
+       - The Boss is an EVIL ELF.
+       - Description: "The Elf Foreman is here to cancel your Christmas."
+       `;
+    } else {
+       prompt += `
+       THIS IS A BOSS LEVEL!
+       - The theme should be ominous and grand.
+       - Fewer obstacles to allow room for the boss fight.
+       `;
+    }
   } else {
     prompt += `
     - As the level number increases, make the layout trickier.
     - Levels > 3 should introduce 'chaos'.
-    - Levels > 7 MUST start including 'Abominable Snowmen' in the enemy description implicitly by setting composition to 'chaos'.
+    - Levels > 7 MUST start including 'Abominable Snowmen'.
+    - Levels > 10 MUST start including 'Evil Narwhals' in the enemy composition description implicitly.
     `;
   }
 
@@ -90,19 +125,38 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
         id: `obs-${index}`
       };
     });
+
+    const icePatches: IcePatch[] = (data.icePatches || []).map((ice: any, index: number) => ({
+        id: `ice-${index}`,
+        x: ice.x,
+        y: ice.y,
+        radiusX: ice.radiusX,
+        radiusY: ice.radiusY,
+        rotation: ice.rotation
+    }));
     
     // Ramping difficulty for spawn rate
-    // Start slow (2000ms), get faster but cap at 400ms.
-    // Swarm levels might need faster spawn rates handled in GameCanvas, but here is base.
-    const spawnRate = Math.max(500, 2000 - (levelNumber * 150));
+    // Reset intensity after bosses
+    let adjustedLevel = levelNumber;
+    if (levelNumber > 7) adjustedLevel = levelNumber - 4;
+    if (levelNumber > 14) adjustedLevel = levelNumber - 8;
+
+    const spawnRate = Math.max(500, 2000 - (adjustedLevel * 100));
+
+    let speedMult = data.enemySpeedMultiplier || 1;
+    // Cap speed or reduce if just after boss
+    if (levelNumber === 8 || levelNumber === 9 || levelNumber === 15) {
+        speedMult = Math.min(speedMult, 1.1);
+    }
 
     return {
       levelNumber,
       themeName: data.themeName,
       description: data.description,
       obstacles,
+      icePatches,
       enemySpawnRate: spawnRate,
-      enemySpeedMultiplier: data.enemySpeedMultiplier || 1,
+      enemySpeedMultiplier: speedMult,
       bossMessage: data.bossMessage,
       enemyComposition: data.enemyComposition || 'mixed',
       isBossLevel
@@ -119,6 +173,7 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
         { id: 'f1', x: 150, y: 150, radius: 50, color: OBS_ROCK_COLOR },
         { id: 'f2', x: 650, y: 450, radius: 60, color: OBS_TREE_COLOR },
       ],
+      icePatches: [],
       enemySpawnRate: 1500,
       enemySpeedMultiplier: 1,
       bossMessage: "404 Snowman Found.",

@@ -66,7 +66,7 @@ export const stopMusic = () => {
   }
 };
 
-type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce' | 'squish' | 'ho_ho_ho' | 'powerup_spawn' | 'powerup_collect';
+type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce' | 'squish' | 'ho_ho_ho' | 'powerup_spawn' | 'powerup_collect' | 'freeze' | 'shield_hit' | 'shield_break' | 'slide';
 
 export const playSound = (type: SoundType) => {
   if (!audioCtx) return;
@@ -305,6 +305,64 @@ export const playSound = (type: SoundType) => {
         o.start(now + i*0.05);
         o.stop(now + i*0.05 + 0.1);
       });
+      break;
+      
+    case 'freeze':
+      // Glassy shatter
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(2000, now);
+      osc.frequency.exponentialRampToValueAtTime(100, now + 0.5);
+      gainNode.gain.setValueAtTime(0.1, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+      osc.start(now);
+      osc.stop(now + 0.5);
+      break;
+      
+    case 'shield_hit':
+      // Deflect sound
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(400, now);
+      osc.frequency.linearRampToValueAtTime(600, now + 0.1);
+      gainNode.gain.setValueAtTime(0.1, now);
+      gainNode.gain.linearRampToValueAtTime(0, now + 0.1);
+      osc.start(now);
+      osc.stop(now + 0.1);
+      break;
+
+    case 'shield_break':
+      // Shatter
+      osc.disconnect();
+      const nBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.2, audioCtx.sampleRate);
+      const nd = nBuf.getChannelData(0);
+      for(let i=0; i<nd.length; i++) nd[i] = Math.random()*2-1;
+      const src = audioCtx.createBufferSource();
+      src.buffer = nBuf;
+      const f = audioCtx.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = 2000;
+      src.connect(f);
+      f.connect(gainNode);
+      gainNode.gain.setValueAtTime(0.2, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+      src.start(now);
+      break;
+
+    case 'slide':
+      // Windy sliding noise
+      osc.disconnect();
+      const sBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.1, audioCtx.sampleRate);
+      const sd = sBuf.getChannelData(0);
+      for(let i=0; i<sd.length; i++) sd[i] = Math.random()*2-1;
+      const sSrc = audioCtx.createBufferSource();
+      sSrc.buffer = sBuf;
+      const sf = audioCtx.createBiquadFilter();
+      sf.type = 'bandpass';
+      sf.frequency.value = 800;
+      sSrc.connect(sf);
+      sf.connect(gainNode);
+      gainNode.gain.setValueAtTime(0.05, now);
+      gainNode.gain.linearRampToValueAtTime(0, now + 0.1);
+      sSrc.start(now);
       break;
   }
 };

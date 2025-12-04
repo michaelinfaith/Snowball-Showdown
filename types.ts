@@ -15,11 +15,17 @@ export interface Entity {
 export interface Player extends Entity {
   hp: number;
   maxHp: number;
+  shieldHp: number;
+  maxShieldHp: number;
+  lives: number;
   isDragging: boolean;
-  lastHitTime?: number; // For invulnerability frames and damage flash
+  lastHitTime?: number; 
+  isFrozen: boolean;
+  freezeTime: number;
+  lastRegenTime: number;
 }
 
-export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells' | 'abominable';
+export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells' | 'abominable' | 'boss_elf' | 'narwhal';
 
 export interface Enemy extends Entity {
   hp: number;
@@ -27,21 +33,23 @@ export interface Enemy extends Entity {
   speed: number;
   type: EnemyType;
   lastShotTime: number; 
-  lastTeleportTime?: number; // For Reindeer
-  lastActionTime?: number; // For generic actions (e.g., Poop)
-  lastDodgeTime?: number; // For Yeti dodge cooldown
-  lastVoiceLineTime?: number; // For Boss Ho Ho Ho
+  lastTeleportTime?: number; 
+  lastActionTime?: number; 
+  lastDodgeTime?: number; 
+  lastVoiceLineTime?: number; 
   attackRange: number;
-  movementOffset?: Vector2D; // For Bad Kid jitter
+  movementOffset?: Vector2D; 
 }
 
 export interface Projectile extends Entity {
   damage: number;
   fromPlayer: boolean;
-  isLaser?: boolean; // Fast, glowing projectile
-  bounces?: boolean; // For boss bells
-  isHazard?: boolean; // Stationary hazard (Poop)
-  createdAt: number; // For tracking duration
+  isLaser?: boolean; 
+  isCandyCane?: boolean;
+  isLightning?: boolean;
+  bounces?: boolean; 
+  isHazard?: boolean; 
+  createdAt: number; 
 }
 
 export interface Obstacle {
@@ -52,19 +60,29 @@ export interface Obstacle {
   color: string;
 }
 
+export interface IcePatch {
+  id: string;
+  x: number;
+  y: number;
+  radiusX: number;
+  radiusY: number;
+  rotation: number;
+}
+
 export interface LevelConfig {
   levelNumber: number;
   themeName: string;
   description: string;
   obstacles: Obstacle[];
-  enemySpawnRate: number; // ms between spawns
+  icePatches: IcePatch[];
+  enemySpawnRate: number; 
   enemySpeedMultiplier: number;
   bossMessage?: string;
   enemyComposition: 'mixed' | 'rush' | 'range' | 'chaos';
   isBossLevel: boolean;
 }
 
-export type PowerUpType = 'RAPID_FIRE' | 'TRIPLE_SHOT' | 'VITALITY' | 'HELPER_RANGE' | 'HELPER_MELEE';
+export type PowerUpType = 'RAPID_FIRE' | 'TRIPLE_SHOT' | 'VITALITY' | 'HELPER_RANGE' | 'HELPER_MELEE' | 'SHIELD' | 'REGEN';
 
 export interface PowerUpItem {
   id: string;

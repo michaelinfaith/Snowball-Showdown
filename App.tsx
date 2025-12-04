@@ -4,7 +4,7 @@ import GameCanvas from './components/GameCanvas';
 import { GameStatus, LevelConfig, PowerUpType, LeaderboardEntry } from './types';
 import { generateLevel, getGameOverMessage } from './services/geminiService';
 import { initAudio, playSound, startMusic, stopMusic } from './services/soundService';
-import { Play, RotateCcw, Heart, Snowflake, Skull, FastForward, Music, VolumeX, Zap, Trophy, Pause, X } from 'lucide-react';
+import { Play, RotateCcw, Heart, Snowflake, Skull, Music, VolumeX, Zap, Trophy, Pause, X, Shield } from 'lucide-react';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, BASE_KILLS_NEEDED, KILLS_INCREASE_PER_LEVEL } from './constants';
 
 const App: React.FC = () => {
@@ -14,6 +14,8 @@ const App: React.FC = () => {
   const [score, setScore] = useState(0);
   const [hp, setHp] = useState(3);
   const [maxHp, setMaxHp] = useState(3);
+  const [shieldHp, setShieldHp] = useState(0);
+  const [lives, setLives] = useState(3);
   const [loadingText, setLoadingText] = useState("Preparing Snowballs...");
   const [gameOverMsg, setGameOverMsg] = useState("");
   const [scale, setScale] = useState(1);
@@ -28,14 +30,15 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleResize = () => {
-      const maxWidth = window.innerWidth - 32;
-      const maxHeight = window.innerHeight - 100;
+      // Full screen mobile fit
+      const maxWidth = window.innerWidth;
+      const maxHeight = window.innerHeight;
       
       const scaleX = maxWidth / CANVAS_WIDTH;
       const scaleY = maxHeight / CANVAS_HEIGHT;
       
-      const newScale = Math.min(scaleX, scaleY, 1);
-      setScale(Math.max(newScale, 0.4));
+      const newScale = Math.min(scaleX, scaleY);
+      setScale(newScale);
     };
 
     window.addEventListener('resize', handleResize);
@@ -68,9 +71,21 @@ const App: React.FC = () => {
     setCurrentLevel(1);
     setPowerups([]);
     setMaxHp(3);
+    setShieldHp(0);
+    setLives(3);
     setMusicEnabled(true);
     setShowLeaderboardInput(false);
     loadLevel(1);
+  };
+  
+  const handleContinue = () => {
+     // Lives are decremented inside GameCanvas just before calling GameOver,
+     // or we check lives here.
+     // Assuming GameCanvas tells us we lost a life.
+     setHp(maxHp);
+     setShieldHp(0);
+     setStatus(GameStatus.LOADING_LEVEL); // Resets level entities but keeps config
+     setTimeout(() => setStatus(GameStatus.PLAYING), 1000);
   };
 
   const loadLevel = async (level: number) => {
@@ -91,10 +106,12 @@ const App: React.FC = () => {
   const handleGameOver = async (finalScore: number) => {
     setStatus(GameStatus.GAME_OVER);
     
-    // Check if high score
-    const lowestTopScore = leaderboard.length < 5 ? 0 : leaderboard[leaderboard.length - 1].score;
-    if (finalScore > lowestTopScore || leaderboard.length < 5) {
-       setShowLeaderboardInput(true);
+    // Check if high score (only if actually dead-dead)
+    if (lives <= 0) {
+      const lowestTopScore = leaderboard.length < 5 ? 0 : leaderboard[leaderboard.length - 1].score;
+      if (finalScore > lowestTopScore || leaderboard.length < 5) {
+         setShowLeaderboardInput(true);
+      }
     }
 
     const msg = await getGameOverMessage(finalScore, currentLevel);
@@ -168,17 +185,12 @@ const App: React.FC = () => {
           }
           return updated;
       });
-      // Note: We don't reduce MaxHP for simplicity unless we want punishing logic.
-      // Keeping MaxHP prevents instant death if HP > MaxHP after reduction.
-  };
-
-  const handleRestart = () => {
-    startGame();
   };
   
-  const handleSkipLevel = () => {
-    setCurrentLevel(l => l + 1);
-    loadLevel(currentLevel + 1);
+  const handleHealthUpdate = (current: number, max: number, shield: number) => {
+      setHp(current);
+      setMaxHp(max);
+      setShieldHp(shield);
   };
   
   const toggleMusic = () => {
@@ -197,8 +209,15 @@ const App: React.FC = () => {
   // Render Helpers
   const renderHeart = (index: number) => (
     <Heart 
-      key={index} 
+      key={`hp-${index}`} 
       className={`w-6 h-6 sm:w-8 sm:h-8 ${index < hp ? 'text-red-500 fill-red-500' : 'text-slate-300'}`} 
+    />
+  );
+  
+  const renderShield = (index: number) => (
+    <Shield
+      key={`sh-${index}`}
+      className={`w-6 h-6 sm:w-8 sm:h-8 ${index < shieldHp ? 'text-blue-400 fill-blue-400' : 'text-slate-700'}`}
     />
   );
   
@@ -213,7 +232,7 @@ const App: React.FC = () => {
   }));
 
   return (
-    <div className="relative min-h-screen bg-slate-900 font-sans select-none overflow-hidden">
+    <div className="relative h-[100dvh] w-full bg-slate-900 font-sans select-none overflow-hidden flex items-center justify-center">
       
       {/* Background Snowflakes */}
       <div className="absolute inset-0 pointer-events-none z-0">
@@ -239,81 +258,82 @@ const App: React.FC = () => {
           100% { transform: translateY(105vh); }
         }
       `}</style>
-
-      <div className="relative z-10 flex flex-col items-center justify-center min-h-screen">
         
-        {/* Header UI */}
+        {/* Top Bar (Absolute to fit mobile) */}
         <div 
-          className="flex justify-between items-center mb-4 p-4 bg-white/90 backdrop-blur-sm rounded-2xl shadow-lg border border-sky-100 transition-all duration-300"
-          style={{ width: Math.min(800, window.innerWidth - 32) }}
+          className="absolute top-2 left-2 right-2 flex justify-between items-start z-50 pointer-events-none"
         >
-          <div className="flex items-center gap-4">
-            <div className="bg-blue-600 text-white p-2 rounded-lg hidden sm:block">
-              <Snowflake className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-800">Snowball Showdown</h1>
-              <p className="text-sm text-slate-500 hidden sm:block">Level {currentLevel}: {levelConfig?.themeName || "Unknown"}</p>
-            </div>
-          </div>
-          
-          <div className="flex flex-col items-end">
-             <div className="flex items-center gap-1 sm:gap-2 mb-1">
-                {Array.from({ length: maxHp }).map((_, i) => renderHeart(i))}
+             <div className="flex flex-col gap-1 pointer-events-auto">
+                 <div className="bg-white/90 backdrop-blur rounded p-2 shadow-lg">
+                    <div className="flex items-center gap-1 mb-1">
+                        {Array.from({ length: 3 }).map((_, i) => (
+                            <div key={`life-${i}`} className={`w-3 h-3 rounded-full ${i < lives ? 'bg-green-500' : 'bg-slate-300'}`} />
+                        ))}
+                        <span className="text-xs font-bold text-slate-500 ml-1">LIVES</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                       {Array.from({ length: maxHp }).map((_, i) => renderHeart(i))}
+                    </div>
+                    {shieldHp > 0 && (
+                        <div className="flex items-center gap-1 mt-1">
+                             {Array.from({ length: 3 }).map((_, i) => renderShield(i))}
+                        </div>
+                    )}
+                 </div>
+                 
+                 {/* Powerups List */}
+                 <div className="flex flex-wrap gap-1 max-w-[200px]">
+                   {powerups.map((p, i) => (
+                     <span key={`${p}-${i}`} className="text-[9px] bg-yellow-400 text-yellow-900 px-1 rounded font-bold">{p.replace('HELPER_', 'BOT ').replace('_',' ')}</span>
+                   ))}
+                 </div>
              </div>
-             <div className="flex gap-1">
-               {powerups.map((p, i) => (
-                 <span key={`${p}-${i}`} className="text-[10px] bg-yellow-400 text-yellow-900 px-1 rounded font-bold">{p.replace('HELPER_', 'BOT ').replace('_',' ')}</span>
-               ))}
+
+             <div className="flex flex-col items-end gap-2 pointer-events-auto">
+                 <div className="bg-white/90 backdrop-blur rounded p-2 shadow-lg text-right">
+                    <div className="text-xl font-black text-slate-800">{score.toLocaleString()}</div>
+                    <div className="text-xs font-bold text-slate-500">LEVEL {currentLevel}</div>
+                    {levelConfig?.isBossLevel ? (
+                       <div className="text-xs font-bold text-red-500 uppercase tracking-wider animate-pulse">BOSS</div>
+                    ) : (
+                       <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Goal: {killsNeeded}</div>
+                    )}
+                 </div>
+                 
+                 <div className="flex gap-2">
+                    <button onClick={toggleMusic} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white" title="Toggle Music">
+                       {musicEnabled ? <Music className="w-5 h-5"/> : <VolumeX className="w-5 h-5"/>}
+                    </button>
+                    {(status === GameStatus.PLAYING || status === GameStatus.PAUSED) && (
+                       <button onClick={togglePause} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white" title="Pause Game">
+                          {status === GameStatus.PAUSED ? <Play className="w-5 h-5"/> : <Pause className="w-5 h-5"/>}
+                       </button>
+                    )}
+                 </div>
              </div>
-          </div>
-
-          <div className="text-right flex flex-col items-end">
-            <div className="text-2xl font-black text-slate-800">{score.toLocaleString()}</div>
-            {levelConfig?.isBossLevel ? (
-               <div className="text-xs font-bold text-red-500 uppercase tracking-wider animate-pulse">BOSS</div>
-            ) : (
-               <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Goal: {killsNeeded}</div>
-            )}
-          </div>
-        </div>
-
-        {/* Controls */}
-        <div className="absolute top-4 right-4 flex gap-2 z-50">
-           <button onClick={toggleMusic} className="bg-white/20 p-2 rounded-full hover:bg-white/40 text-white" title="Toggle Music">
-              {musicEnabled ? <Music className="w-5 h-5"/> : <VolumeX className="w-5 h-5"/>}
-           </button>
-           {(status === GameStatus.PLAYING || status === GameStatus.PAUSED) && (
-              <>
-                 <button onClick={handleSkipLevel} className="bg-white/20 p-2 rounded-full hover:bg-white/40 text-white flex items-center gap-1 text-xs font-bold px-3">
-                    <FastForward className="w-4 h-4" /> Skip
-                 </button>
-                 <button onClick={togglePause} className="bg-white/20 p-2 rounded-full hover:bg-white/40 text-white" title="Pause Game">
-                    {status === GameStatus.PAUSED ? <Play className="w-5 h-5"/> : <Pause className="w-5 h-5"/>}
-                 </button>
-              </>
-           )}
         </div>
 
         {/* Game Wrapper with Scale */}
         <div 
-          className="relative shadow-2xl rounded-xl transition-transform duration-300 origin-center"
+          className="relative shadow-2xl transition-transform duration-300 origin-center"
           style={{ 
             width: CANVAS_WIDTH, 
             height: CANVAS_HEIGHT,
-            transform: `scale(${scale})`
+            transform: `scale(${scale * 0.95})` // slight padding
           }}
         >
           <GameCanvas 
             status={status}
             levelConfig={levelConfig}
             activePowerups={powerups}
+            lives={lives}
             onGameOver={handleGameOver}
             onLevelComplete={handleLevelComplete}
             onScoreUpdate={setScore}
-            onHealthUpdate={setHp}
+            onHealthUpdate={handleHealthUpdate}
             onAddPowerup={addPowerup}
             onRemovePowerup={removePowerup}
+            onLoseLife={() => setLives(l => l - 1)}
           />
 
           {/* Menu Overlay */}
@@ -391,17 +411,6 @@ const App: React.FC = () => {
                     <p className="">"{levelConfig.bossMessage}"</p>
                   </div>
                )}
-               {/* Display Earned Powerups on load */}
-               {powerups.length > 0 && (
-                   <div className="mt-8 flex gap-4">
-                      {powerups.map((p, i) => (
-                        <div key={i} className="flex flex-col items-center gap-1 text-yellow-300">
-                           <Zap className="w-6 h-6" />
-                           <span className="text-xs font-bold">{p.replace('HELPER_', 'BOT ').replace('_', ' ')}</span>
-                        </div>
-                      ))}
-                   </div>
-               )}
             </div>
           )}
 
@@ -412,54 +421,52 @@ const App: React.FC = () => {
               <h2 className="text-5xl font-black mb-2 text-red-400">FROZEN!</h2>
               <p className="text-2xl mb-6">Final Score: <span className="text-white font-bold">{score.toLocaleString()}</span></p>
               
-              {showLeaderboardInput ? (
-                <div className="mb-6 bg-yellow-500/20 p-6 rounded-lg border border-yellow-500/50 flex flex-col items-center animate-bounce-in">
-                   <h3 className="text-yellow-300 font-bold text-xl mb-2">New High Score!</h3>
-                   <input 
-                     type="text" 
-                     maxLength={10}
-                     placeholder="Enter Name"
-                     value={playerName}
-                     onChange={(e) => setPlayerName(e.target.value)}
-                     className="bg-slate-800 text-white px-4 py-2 rounded mb-3 text-center uppercase tracking-widest outline-none border border-slate-600 focus:border-blue-500"
-                   />
-                   <button onClick={submitScore} className="bg-yellow-500 hover:bg-yellow-400 text-yellow-900 font-bold px-4 py-1 rounded">
-                     Submit
-                   </button>
-                </div>
+              {lives > 0 ? (
+                 <div className="flex flex-col items-center gap-4">
+                    <p className="text-green-400 font-bold text-xl">LIVES REMAINING: {lives}</p>
+                    <button 
+                        onClick={handleContinue}
+                        className="flex items-center gap-2 bg-green-500 text-white px-8 py-4 rounded-full font-bold text-2xl hover:bg-green-400 transition-colors animate-pulse"
+                    >
+                        <Heart className="w-6 h-6 fill-current" />
+                        CONTINUE
+                    </button>
+                 </div>
               ) : (
-                <div className="bg-slate-800 p-6 rounded-lg max-w-md text-center mb-8 border border-slate-700 shadow-xl transform rotate-1 mx-4">
-                  <p className="text-slate-300 italic">"{gameOverMsg || 'Generating roast...'}"</p>
-                </div>
-              )}
+                  <>
+                      {showLeaderboardInput ? (
+                        <div className="mb-6 bg-yellow-500/20 p-6 rounded-lg border border-yellow-500/50 flex flex-col items-center animate-bounce-in">
+                           <h3 className="text-yellow-300 font-bold text-xl mb-2">New High Score!</h3>
+                           <input 
+                             type="text" 
+                             maxLength={10}
+                             placeholder="Enter Name"
+                             value={playerName}
+                             onChange={(e) => setPlayerName(e.target.value)}
+                             className="bg-slate-800 text-white px-4 py-2 rounded mb-3 text-center uppercase tracking-widest outline-none border border-slate-600 focus:border-blue-500"
+                           />
+                           <button onClick={submitScore} className="bg-yellow-500 hover:bg-yellow-400 text-yellow-900 font-bold px-4 py-1 rounded">
+                             Submit
+                           </button>
+                        </div>
+                      ) : (
+                        <div className="bg-slate-800 p-6 rounded-lg max-w-md text-center mb-8 border border-slate-700 shadow-xl transform rotate-1 mx-4">
+                          <p className="text-slate-300 italic">"{gameOverMsg || 'Generating roast...'}"</p>
+                        </div>
+                      )}
 
-              <button 
-                onClick={handleRestart}
-                className="flex items-center gap-2 bg-white text-slate-900 px-6 py-3 rounded-full font-bold text-lg hover:bg-sky-50 transition-colors"
-              >
-                <RotateCcw className="w-5 h-5" />
-                Try Again
-              </button>
+                      <button 
+                        onClick={startGame}
+                        className="flex items-center gap-2 bg-white text-slate-900 px-6 py-3 rounded-full font-bold text-lg hover:bg-sky-50 transition-colors"
+                      >
+                        <RotateCcw className="w-5 h-5" />
+                        Try Again
+                      </button>
+                  </>
+              )}
             </div>
           )}
         </div>
-
-        {/* Instructions Footer */}
-        <div className="mt-6 text-slate-400 text-sm flex flex-wrap justify-center gap-4 sm:gap-8 px-4">
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded bg-blue-500 text-white flex items-center justify-center text-xs font-bold">1</span>
-            <span>Touch Anywhere to Move / WASD</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded bg-slate-200 text-slate-900 border border-slate-400 flex items-center justify-center text-xs font-bold">2</span>
-            <span>Helpers Attack Enemies</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded bg-yellow-500 text-yellow-900 flex items-center justify-center text-xs font-bold">3</span>
-            <span>Grab Gift Boxes!</span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 };
