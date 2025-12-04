@@ -66,7 +66,7 @@ export const stopMusic = () => {
   }
 };
 
-type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce' | 'squish' | 'ho_ho_ho';
+type SoundType = 'throw' | 'hit_enemy' | 'hit_player' | 'spawn' | 'game_over' | 'level_complete' | 'laser' | 'teleport' | 'jingle_bells' | 'bounce' | 'squish' | 'ho_ho_ho' | 'powerup_spawn' | 'powerup_collect';
 
 export const playSound = (type: SoundType) => {
   if (!audioCtx) return;
@@ -276,6 +276,34 @@ export const playSound = (type: SoundType) => {
 
           o.start(start);
           o.stop(start + 0.35);
+      });
+      break;
+
+    case 'powerup_spawn':
+      // Magical chime
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.linearRampToValueAtTime(1760, now + 0.3);
+      gainNode.gain.setValueAtTime(0.05, now);
+      gainNode.gain.linearRampToValueAtTime(0, now + 0.3);
+      osc.start(now);
+      osc.stop(now + 0.3);
+      break;
+
+    case 'powerup_collect':
+      // Fanfare
+      const pNotes = [523.25, 659.25, 783.99, 1046.50]; // C E G C
+      pNotes.forEach((f, i) => {
+        const o = audioCtx!.createOscillator();
+        const g = audioCtx!.createGain();
+        o.type = 'square';
+        o.frequency.value = f;
+        o.connect(g);
+        g.connect(audioCtx!.destination);
+        g.gain.setValueAtTime(0.05, now + i*0.05);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i*0.05 + 0.1);
+        o.start(now + i*0.05);
+        o.stop(now + i*0.05 + 0.1);
       });
       break;
   }

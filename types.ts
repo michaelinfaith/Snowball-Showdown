@@ -64,12 +64,29 @@ export interface LevelConfig {
   isBossLevel: boolean;
 }
 
-export type PowerUpType = 'RAPID_FIRE' | 'TRIPLE_SHOT' | 'VITALITY';
+export type PowerUpType = 'RAPID_FIRE' | 'TRIPLE_SHOT' | 'VITALITY' | 'HELPER_RANGE' | 'HELPER_MELEE';
+
+export interface PowerUpItem {
+  id: string;
+  x: number;
+  y: number;
+  type: PowerUpType;
+  createdAt: number;
+}
+
+export interface Helper extends Entity {
+  type: 'RANGE' | 'MELEE';
+  hp: number;
+  maxHp: number;
+  lastActionTime: number;
+  targetId?: string;
+}
 
 export enum GameStatus {
   MENU = 'MENU',
   LOADING_LEVEL = 'LOADING_LEVEL',
   PLAYING = 'PLAYING',
+  PAUSED = 'PAUSED',
   GAME_OVER = 'GAME_OVER',
   VICTORY = 'VICTORY'
 }

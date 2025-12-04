@@ -5,6 +5,7 @@ export const CANVAS_HEIGHT = 600;
 export const PLAYER_RADIUS = 15;
 export const PLAYER_COLOR = '#3b82f6'; // Blue 500
 export const PLAYER_SPEED = 0; // Controlled by drag
+export const PLAYER_KEYBOARD_SPEED = 5; // Fixed speed for WASD
 
 export const ENEMY_RADIUS = 18;
 export const ENEMY_COLOR = '#ffffff'; // White
@@ -61,3 +62,14 @@ export const KILLS_INCREASE_PER_LEVEL = 5;
 export const OBS_TREE_COLOR = '#166534'; // Green 800
 export const OBS_ROCK_COLOR = '#64748b'; // Slate 500
 export const OBS_SNOW_COLOR = '#f8fafc'; // Slate 50
+
+// Powerups & Helpers
+export const POWERUP_SIZE = 20;
+export const POWERUP_SPAWN_CHANCE = 0.001; // Per frame approx
+export const HELPER_RADIUS = 10;
+export const HELPER_HP = 3;
+export const HELPER_SPEED = 2.0;
+export const HELPER_RANGE_COOLDOWN = 800;
+export const HELPER_MELEE_COOLDOWN = 1000;
+export const HELPER_MELEE_RANGE = 60;
+export const HELPER_DETECT_RANGE = 400; // Distance to detach from player and hunt
