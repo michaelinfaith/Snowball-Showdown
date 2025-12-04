@@ -45,13 +45,11 @@ const levelSchema = {
   required: ["themeName", "description", "obstacles", "enemySpeedMultiplier", "enemyComposition"],
 };
 
-export const generateLevel = async (levelNumber: number): Promise<LevelConfig> => {
+export const generateLevel = async (levelNumber: number, offensivePowerupCount: number = 0): Promise<LevelConfig> => {
   const model = "gemini-2.5-flash";
   const isBossLevel = levelNumber % 7 === 0;
   
   // Difficulty dampening
-  // Levels 8, 9, 10 should be easier than 7.
-  // Levels 15, 16 should be easier than 14.
   let difficultyContext = "";
   if (levelNumber === 8 || levelNumber === 9 || levelNumber === 10) {
       difficultyContext = "RESET DIFFICULTY! This is the start of a new act. Enemies should be slower and fewer.";
@@ -66,7 +64,7 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
     ${difficultyContext}
     
     Rules:
-    1. Generate between ${isBossLevel ? '2 and 5' : '4 and 12'} Circular Obstacles.
+    1. Generate between ${isBossLevel ? '2 and 5' : '6 and 14'} Circular Obstacles.
     2. Generate between 1 and 4 Ice Patches (slippery zones).
     3. Obstacles MUST NOT overlap with the player's start zone (keep clear radius of 150px around 400,300).
     4. Ensure obstacles stay strictly within bounds.
@@ -82,6 +80,20 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
        - The Boss is an EVIL ELF.
        - Description: "The Elf Foreman is here to cancel your Christmas."
        `;
+    } else if (levelNumber === 21) {
+        prompt += `
+        THIS IS A LEVEL 21 BOSS LEVEL!
+        - The theme is "Candy Kingdom".
+        - The Boss is a GIANT MUTANT CHEWING GUM.
+        - Description: "It sticks to everything!"
+        `;
+    } else if (levelNumber === 28) {
+        prompt += `
+        THIS IS A LEVEL 28 BOSS LEVEL!
+        - The theme is "Silent Night".
+        - The Boss is EVIL SANTA on a Sleigh.
+        - Description: "He sees you when you're sleeping..."
+        `;
     } else {
        prompt += `
        THIS IS A BOSS LEVEL!
@@ -93,8 +105,9 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
     prompt += `
     - As the level number increases, make the layout trickier.
     - Levels > 3 should introduce 'chaos'.
-    - Levels > 7 MUST start including 'Abominable Snowmen'.
-    - Levels > 10 MUST start including 'Evil Narwhals' in the enemy composition description implicitly.
+    - Levels > 7 MUST start including 'Yetis' (instead of Abominable Snowmen).
+    - Levels > 10 MUST start including 'Evil Narwhals'.
+    - Increase enemy aggression and density.
     `;
   }
 
@@ -111,7 +124,6 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
 
     const data = JSON.parse(response.text);
     
-    // Map simplified types to colors
     const obstacles: Obstacle[] = data.obstacles.map((obs: any, index: number) => {
       let color = OBS_ROCK_COLOR;
       if (obs.type === 'tree') color = OBS_TREE_COLOR;
@@ -135,16 +147,31 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
         rotation: ice.rotation
     }));
     
-    // Ramping difficulty for spawn rate
-    // Reset intensity after bosses
+    // Ramping difficulty logic
     let adjustedLevel = levelNumber;
+    // Reset counters for difficulty formula after bosses
     if (levelNumber > 7) adjustedLevel = levelNumber - 4;
     if (levelNumber > 14) adjustedLevel = levelNumber - 8;
 
-    const spawnRate = Math.max(500, 2000 - (adjustedLevel * 100));
+    // Spawn rate decreases (gets faster) as level increases.
+    // Base decrease
+    let spawnRate = Math.max(400, 1800 - (adjustedLevel * 120));
+    
+    // Ramping up significantly after level 10 (faster spawns)
+    if (levelNumber > 10) {
+        spawnRate = Math.max(250, spawnRate * 0.6); // Reduced interval for more mobs
+    }
+    
+    // Difficulty Scaling based on Powerups
+    // If player has > 5 offensive/utility powerups, increase spawn rate
+    const extraPowerups = Math.max(0, offensivePowerupCount - 5);
+    if (extraPowerups > 0) {
+        // e.g. 2 extra powerups (7 total) => 0.9^2 = 0.81 multiplier to interval
+        const powerupMult = Math.pow(0.9, extraPowerups);
+        spawnRate = Math.max(150, spawnRate * powerupMult);
+    }
 
     let speedMult = data.enemySpeedMultiplier || 1;
-    // Cap speed or reduce if just after boss
     if (levelNumber === 8 || levelNumber === 9 || levelNumber === 15) {
         speedMult = Math.min(speedMult, 1.1);
     }
@@ -164,7 +191,6 @@ export const generateLevel = async (levelNumber: number): Promise<LevelConfig> =
 
   } catch (error) {
     console.error("Gemini Level Gen Error:", error);
-    // Fallback level
     return {
       levelNumber,
       themeName: "Emergency Igloo",

@@ -25,7 +25,7 @@ export interface Player extends Entity {
   lastRegenTime: number;
 }
 
-export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells' | 'abominable' | 'boss_elf' | 'narwhal';
+export type EnemyType = 'snowman' | 'bad_kid' | 'reindeer' | 'boss_bells' | 'abominable' | 'boss_elf' | 'narwhal' | 'boss_gum' | 'boss_santa';
 
 export interface Enemy extends Entity {
   hp: number;
@@ -48,7 +48,11 @@ export interface Projectile extends Entity {
   isCandyCane?: boolean;
   isLightning?: boolean;
   bounces?: boolean; 
+  bouncesLeft?: number;
   isHazard?: boolean; 
+  seeking?: boolean;
+  explosive?: boolean;
+  shrapnel?: boolean;
   createdAt: number; 
 }
 

@@ -27,17 +27,27 @@ export const NARWHAL_COLOR = '#64748b'; // Slate 500
 export const NARWHAL_SPEED = 0.5; // Very slow
 export const NARWHAL_LASER_COOLDOWN = 4000;
 export const NARWHAL_RADIUS = 25;
-export const NARWHAL_HP = 4;
+export const NARWHAL_HP = 5;
 
 export const BOSS_ELF_COLOR = '#dc2626'; // Red 600
 export const BOSS_ELF_SPEED = 1.8; // Fast
-export const BOSS_ELF_HP = 40;
+export const BOSS_ELF_HP = 120;
 export const CANDY_CANE_SPEED = 6;
 export const CANDY_CANE_DAMAGE = 1;
 
+export const BOSS_GUM_COLOR = '#ec4899'; // Pink 500
+export const BOSS_GUM_HP = 80;
+export const BOSS_GUM_SPEED = 0.5;
+export const GUM_BULLET_SPEED = 4;
+
+export const BOSS_SANTA_COLOR = '#991b1b'; // Red 800
+export const BOSS_SANTA_HP = 150;
+export const BOSS_SANTA_SPEED = 1.5;
+export const PRESENT_SPEED = 5;
+
 export const YETI_COLOR = '#e2e8f0'; 
 export const YETI_RADIUS = 28;
-export const YETI_SPEED = 1.0;
+export const YETI_SPEED = 1.25;
 export const YETI_HP = 5;
 export const YETI_POOP_COOLDOWN = 3000;
 export const YETI_DODGE_COOLDOWN = 2000; 
@@ -88,4 +98,4 @@ export const HELPER_SPEED = 2.0;
 export const HELPER_RANGE_COOLDOWN = 800;
 export const HELPER_MELEE_COOLDOWN = 1000;
 export const HELPER_MELEE_RANGE = 60;
-export const HELPER_DETECT_RANGE = 400; 
+export const HELPER_DETECT_RANGE = 400;

@@ -21,6 +21,7 @@ const App: React.FC = () => {
   const [scale, setScale] = useState(1);
   const [musicEnabled, setMusicEnabled] = useState(false);
   const [powerups, setPowerups] = useState<PowerUpType[]>([]);
+  const [killsThisLevel, setKillsThisLevel] = useState(0);
   
   // Leaderboard State
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -30,21 +31,17 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleResize = () => {
-      // Full screen mobile fit
-      const maxWidth = window.innerWidth;
-      const maxHeight = window.innerHeight;
-      
+      const maxWidth = window.innerWidth * 0.95;
+      const maxHeight = window.innerHeight * 0.95;
       const scaleX = maxWidth / CANVAS_WIDTH;
       const scaleY = maxHeight / CANVAS_HEIGHT;
-      
-      const newScale = Math.min(scaleX, scaleY);
+      const newScale = Math.min(scaleX, scaleY, 1.2); // Limit max scale for desktop
       setScale(newScale);
     };
 
     window.addEventListener('resize', handleResize);
     handleResize();
     
-    // Load Leaderboard Safely
     try {
       const saved = localStorage.getItem('snowball_leaderboard');
       if (saved) {
@@ -75,25 +72,24 @@ const App: React.FC = () => {
     setLives(3);
     setMusicEnabled(true);
     setShowLeaderboardInput(false);
+    setKillsThisLevel(0);
     loadLevel(1);
   };
   
   const handleContinue = () => {
-     // Lives are decremented inside GameCanvas just before calling GameOver,
-     // or we check lives here.
-     // Assuming GameCanvas tells us we lost a life.
      setHp(maxHp);
      setShieldHp(0);
-     setStatus(GameStatus.LOADING_LEVEL); // Resets level entities but keeps config
+     setStatus(GameStatus.LOADING_LEVEL); 
      setTimeout(() => setStatus(GameStatus.PLAYING), 1000);
   };
 
-  const loadLevel = async (level: number) => {
+  const loadLevel = async (level: number, offensivePowerupCount: number = 0) => {
     setStatus(GameStatus.LOADING_LEVEL);
     setLoadingText(`Scouting Level ${level}...`);
+    setKillsThisLevel(0);
     
     try {
-      const config = await generateLevel(level);
+      const config = await generateLevel(level, offensivePowerupCount);
       setLevelConfig(config);
       setLoadingText("Ready!");
       setTimeout(() => setStatus(GameStatus.PLAYING), 1000);
@@ -105,33 +101,27 @@ const App: React.FC = () => {
 
   const handleGameOver = async (finalScore: number) => {
     setStatus(GameStatus.GAME_OVER);
-    
-    // Check if high score (only if actually dead-dead)
     if (lives <= 0) {
       const lowestTopScore = leaderboard.length < 5 ? 0 : leaderboard[leaderboard.length - 1].score;
       if (finalScore > lowestTopScore || leaderboard.length < 5) {
          setShowLeaderboardInput(true);
       }
     }
-
     const msg = await getGameOverMessage(finalScore, currentLevel);
     setGameOverMsg(msg);
   };
 
   const submitScore = () => {
     if (!playerName.trim()) return;
-    
     const newEntry: LeaderboardEntry = {
       name: playerName.trim().substring(0, 10),
       score: score,
       level: currentLevel,
       date: new Date().toISOString()
     };
-    
     const newBoard = [...leaderboard, newEntry]
       .sort((a, b) => b.score - a.score)
       .slice(0, 5);
-      
     setLeaderboard(newBoard);
     try {
       localStorage.setItem('snowball_leaderboard', JSON.stringify(newBoard));
@@ -144,22 +134,43 @@ const App: React.FC = () => {
   const handleLevelComplete = (levelScore: number) => {
     playSound('jingle_bells');
     
-    // Check for powerup grant
-    if (currentLevel % 7 === 0) {
-       // Boss beaten
-       let newPower: PowerUpType | null = null;
-       if (!powerups.includes('RAPID_FIRE')) newPower = 'RAPID_FIRE';
-       else if (!powerups.includes('TRIPLE_SHOT')) newPower = 'TRIPLE_SHOT';
-       else newPower = 'VITALITY';
+    // Prune Duplicates: Keep unique powerups, but allow ALL Vitality stacks
+    let nextPowerups: PowerUpType[] = [];
+    const seen = new Set<PowerUpType>();
+    
+    powerups.forEach(p => {
+        if (p === 'VITALITY') {
+            nextPowerups.push(p);
+        } else {
+            if (!seen.has(p)) {
+                nextPowerups.push(p);
+                seen.add(p);
+            }
+        }
+    });
 
-       if (newPower) {
-         addPowerup(newPower);
+    // Boss Rewards (Level 7, 14, 21...)
+    if (currentLevel % 7 === 0) {
+       const rewardPool: PowerUpType[] = ['RAPID_FIRE', 'TRIPLE_SHOT', 'VITALITY'];
+       const newPower = rewardPool[Math.floor(Math.random() * rewardPool.length)];
+       
+       nextPowerups.push(newPower);
+       
+       // Sync Vitality UI state
+       if (newPower === 'VITALITY') {
+           setMaxHp(m => m + 1);
        }
     }
 
+    setPowerups(nextPowerups);
+
     const nextLevel = currentLevel + 1;
     setCurrentLevel(nextLevel);
-    loadLevel(nextLevel);
+    
+    // Calculate offensive powerups for difficulty scaling (Excluding Vitality)
+    const offensiveCount = nextPowerups.filter(p => p !== 'VITALITY').length;
+    
+    loadLevel(nextLevel, offensiveCount);
   };
   
   const addPowerup = (type: PowerUpType) => {
@@ -178,7 +189,6 @@ const App: React.FC = () => {
                   const idx = updated.indexOf(type);
                   if (idx > -1) updated.splice(idx, 1);
               } else {
-                  // Random remove
                   const idx = Math.floor(Math.random() * updated.length);
                   updated.splice(idx, 1);
               }
@@ -192,21 +202,15 @@ const App: React.FC = () => {
       setMaxHp(max);
       setShieldHp(shield);
   };
+
+  const handleScoreUpdate = (s: number) => {
+      setScore(s);
+  };
   
-  const toggleMusic = () => {
-     setMusicEnabled(!musicEnabled);
-  };
+  const toggleMusic = () => setMusicEnabled(!musicEnabled);
+  const togglePause = () => setStatus(s => s === GameStatus.PLAYING ? GameStatus.PAUSED : GameStatus.PLAYING);
+  const toggleLeaderboard = () => setShowLeaderboardModal(!showLeaderboardModal);
 
-  const togglePause = () => {
-     if (status === GameStatus.PLAYING) setStatus(GameStatus.PAUSED);
-     else if (status === GameStatus.PAUSED) setStatus(GameStatus.PLAYING);
-  };
-
-  const toggleLeaderboard = () => {
-      setShowLeaderboardModal(!showLeaderboardModal);
-  };
-
-  // Render Helpers
   const renderHeart = (index: number) => (
     <Heart 
       key={`hp-${index}`} 
@@ -223,46 +227,10 @@ const App: React.FC = () => {
   
   const killsNeeded = BASE_KILLS_NEEDED + (currentLevel - 1) * KILLS_INCREASE_PER_LEVEL;
 
-  // Generate CSS for falling snowflakes
-  const snowflakes = Array.from({ length: 50 }).map((_, i) => ({
-    left: `${Math.random() * 100}%`,
-    animationDelay: `${Math.random() * 5}s`,
-    opacity: Math.random() * 0.5 + 0.3,
-    size: Math.random() * 10 + 5
-  }));
-
   return (
-    <div className="relative h-[100dvh] w-full bg-slate-900 font-sans select-none overflow-hidden flex items-center justify-center">
-      
-      {/* Background Snowflakes */}
-      <div className="absolute inset-0 pointer-events-none z-0">
-         {snowflakes.map((flake, i) => (
-           <div 
-             key={i}
-             className="absolute bg-white rounded-full animate-fall"
-             style={{
-               left: flake.left,
-               top: -20,
-               width: flake.size,
-               height: flake.size,
-               opacity: flake.opacity,
-               animation: `fall ${5 + Math.random()*5}s linear infinite`,
-               animationDelay: flake.animationDelay
-             }}
-           />
-         ))}
-      </div>
-      <style>{`
-        @keyframes fall {
-          0% { transform: translateY(-20px); }
-          100% { transform: translateY(105vh); }
-        }
-      `}</style>
-        
-        {/* Top Bar (Absolute to fit mobile) */}
-        <div 
-          className="absolute top-2 left-2 right-2 flex justify-between items-start z-50 pointer-events-none"
-        >
+    <div className="min-h-screen w-full bg-slate-900 font-sans select-none flex items-center justify-center py-8">
+        {/* Top Bar */}
+        <div className="absolute top-2 left-2 right-2 flex justify-between items-start z-50 pointer-events-none">
              <div className="flex flex-col gap-1 pointer-events-auto">
                  <div className="bg-white/90 backdrop-blur rounded p-2 shadow-lg">
                     <div className="flex items-center gap-1 mb-1">
@@ -280,8 +248,6 @@ const App: React.FC = () => {
                         </div>
                     )}
                  </div>
-                 
-                 {/* Powerups List */}
                  <div className="flex flex-wrap gap-1 max-w-[200px]">
                    {powerups.map((p, i) => (
                      <span key={`${p}-${i}`} className="text-[9px] bg-yellow-400 text-yellow-900 px-1 rounded font-bold">{p.replace('HELPER_', 'BOT ').replace('_',' ')}</span>
@@ -294,18 +260,18 @@ const App: React.FC = () => {
                     <div className="text-xl font-black text-slate-800">{score.toLocaleString()}</div>
                     <div className="text-xs font-bold text-slate-500">LEVEL {currentLevel}</div>
                     {levelConfig?.isBossLevel ? (
-                       <div className="text-xs font-bold text-red-500 uppercase tracking-wider animate-pulse">BOSS</div>
+                       <div className="text-xs font-bold text-red-500 uppercase tracking-wider animate-pulse">BOSS FIGHT</div>
                     ) : (
-                       <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Goal: {killsNeeded}</div>
+                       <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Goal: {killsThisLevel} / {killsNeeded} Kills</div>
                     )}
                  </div>
                  
                  <div className="flex gap-2">
-                    <button onClick={toggleMusic} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white" title="Toggle Music">
+                    <button onClick={toggleMusic} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white">
                        {musicEnabled ? <Music className="w-5 h-5"/> : <VolumeX className="w-5 h-5"/>}
                     </button>
                     {(status === GameStatus.PLAYING || status === GameStatus.PAUSED) && (
-                       <button onClick={togglePause} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white" title="Pause Game">
+                       <button onClick={togglePause} className="bg-black/20 p-2 rounded-full hover:bg-black/40 text-white">
                           {status === GameStatus.PAUSED ? <Play className="w-5 h-5"/> : <Pause className="w-5 h-5"/>}
                        </button>
                     )}
@@ -313,14 +279,10 @@ const App: React.FC = () => {
              </div>
         </div>
 
-        {/* Game Wrapper with Scale */}
+        {/* Game Wrapper */}
         <div 
-          className="relative shadow-2xl transition-transform duration-300 origin-center"
-          style={{ 
-            width: CANVAS_WIDTH, 
-            height: CANVAS_HEIGHT,
-            transform: `scale(${scale * 0.95})` // slight padding
-          }}
+          className="relative shadow-2xl transition-transform duration-300 origin-center rounded-xl"
+          style={{ width: CANVAS_WIDTH, height: CANVAS_HEIGHT, transform: `scale(${scale})` }}
         >
           <GameCanvas 
             status={status}
@@ -334,9 +296,9 @@ const App: React.FC = () => {
             onAddPowerup={addPowerup}
             onRemovePowerup={removePowerup}
             onLoseLife={() => setLives(l => l - 1)}
+            onProgressUpdate={setKillsThisLevel}
           />
 
-          {/* Menu Overlay */}
           {status === GameStatus.MENU && (
             <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center text-white z-10">
               <h1 className="text-6xl font-black mb-4 drop-shadow-lg text-transparent bg-clip-text bg-gradient-to-r from-blue-300 to-white text-center">
@@ -346,33 +308,23 @@ const App: React.FC = () => {
                 Drag to Move • Auto-Throw<br/>
                 <span className="text-sm opacity-75">(Gemini AI Generated Levels)</span>
               </p>
-              
-              <button 
-                onClick={startGame}
-                className="group flex items-center gap-3 bg-blue-500 hover:bg-blue-400 text-white px-8 py-4 rounded-full font-bold text-xl transition-all shadow-xl hover:scale-105 active:scale-95 mb-8"
-              >
-                <Play className="w-6 h-6 fill-current" />
-                Start Fight
+              <button onClick={startGame} className="group flex items-center gap-3 bg-blue-500 hover:bg-blue-400 text-white px-8 py-4 rounded-full font-bold text-xl transition-all shadow-xl hover:scale-105 active:scale-95 mb-8">
+                <Play className="w-6 h-6 fill-current" /> Start Fight
               </button>
-              
               <button onClick={toggleLeaderboard} className="text-sky-300 hover:text-white flex items-center gap-2">
                  <Trophy className="w-5 h-5"/> {showLeaderboardModal ? "Hide Leaderboard" : "Show Leaderboard"}
               </button>
-
               {showLeaderboardModal && leaderboard.length > 0 && (
                 <div className="absolute bottom-4 right-4 bg-slate-800/90 p-6 rounded-lg w-64 border border-slate-700 shadow-xl z-20">
                   <div className="flex items-center justify-between mb-4 text-yellow-400">
-                    <div className="flex gap-2">
-                        <Trophy className="w-5 h-5" />
-                        <h3 className="font-bold text-lg">Top 5</h3>
-                    </div>
+                    <div className="flex gap-2"><Trophy className="w-5 h-5" /><h3 className="font-bold text-lg">Top 5</h3></div>
                     <button onClick={toggleLeaderboard}><X className="w-4 h-4"/></button>
                   </div>
                   {leaderboard.map((entry, i) => (
                     <div key={i} className="flex justify-between items-center text-sm mb-2 text-slate-300 border-b border-slate-700 pb-2 last:border-0 last:pb-0">
                       <div className="flex flex-col">
                         <span className="font-bold text-white">{i+1}. {entry.name}</span>
-                        <span className="text-[10px] text-slate-500">Lvl {entry.level} • {new Date(entry.date).toLocaleDateString()}</span>
+                        <span className="text-[10px] text-slate-500">Lvl {entry.level}</span>
                       </div>
                       <span className="font-mono text-yellow-400 font-bold">{entry.score.toLocaleString()}</span>
                     </div>
@@ -382,7 +334,6 @@ const App: React.FC = () => {
             </div>
           )}
           
-          {/* Pause Overlay */}
           {status === GameStatus.PAUSED && (
             <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center text-white z-20">
                <h2 className="text-4xl font-bold mb-8">PAUSED</h2>
@@ -397,14 +348,11 @@ const App: React.FC = () => {
             </div>
           )}
 
-          {/* Loading Overlay */}
           {status === GameStatus.LOADING_LEVEL && (
             <div className="absolute inset-0 bg-sky-900/80 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center text-white z-10">
                <Snowflake className="w-16 h-16 animate-spin mb-6 text-sky-300" />
                <h2 className="text-3xl font-bold mb-2">{loadingText}</h2>
-               {levelConfig?.description && (
-                  <p className="text-sky-200 italic mt-4 max-w-lg text-center px-8">"{levelConfig.description}"</p>
-               )}
+               {levelConfig?.description && <p className="text-sky-200 italic mt-4 max-w-lg text-center px-8">"{levelConfig.description}"</p>}
                {levelConfig?.bossMessage && (
                   <div className="mt-6 bg-white/10 p-4 rounded-lg border border-white/20 mx-8">
                     <p className="text-yellow-300 font-mono text-sm uppercase mb-1">Incoming Transmission:</p>
@@ -414,7 +362,6 @@ const App: React.FC = () => {
             </div>
           )}
 
-          {/* Game Over Overlay */}
           {status === GameStatus.GAME_OVER && (
             <div className="absolute inset-0 bg-slate-900/90 backdrop-blur-md rounded-xl flex flex-col items-center justify-center text-white z-10">
               <Skull className="w-20 h-20 text-slate-400 mb-4" />
@@ -424,12 +371,8 @@ const App: React.FC = () => {
               {lives > 0 ? (
                  <div className="flex flex-col items-center gap-4">
                     <p className="text-green-400 font-bold text-xl">LIVES REMAINING: {lives}</p>
-                    <button 
-                        onClick={handleContinue}
-                        className="flex items-center gap-2 bg-green-500 text-white px-8 py-4 rounded-full font-bold text-2xl hover:bg-green-400 transition-colors animate-pulse"
-                    >
-                        <Heart className="w-6 h-6 fill-current" />
-                        CONTINUE
+                    <button onClick={handleContinue} className="flex items-center gap-2 bg-green-500 text-white px-8 py-4 rounded-full font-bold text-2xl hover:bg-green-400 transition-colors animate-pulse">
+                        <Heart className="w-6 h-6 fill-current" /> CONTINUE
                     </button>
                  </div>
               ) : (
@@ -437,35 +380,25 @@ const App: React.FC = () => {
                       {showLeaderboardInput ? (
                         <div className="mb-6 bg-yellow-500/20 p-6 rounded-lg border border-yellow-500/50 flex flex-col items-center animate-bounce-in">
                            <h3 className="text-yellow-300 font-bold text-xl mb-2">New High Score!</h3>
-                           <input 
-                             type="text" 
-                             maxLength={10}
-                             placeholder="Enter Name"
-                             value={playerName}
-                             onChange={(e) => setPlayerName(e.target.value)}
-                             className="bg-slate-800 text-white px-4 py-2 rounded mb-3 text-center uppercase tracking-widest outline-none border border-slate-600 focus:border-blue-500"
-                           />
-                           <button onClick={submitScore} className="bg-yellow-500 hover:bg-yellow-400 text-yellow-900 font-bold px-4 py-1 rounded">
-                             Submit
-                           </button>
+                           <input type="text" maxLength={10} placeholder="Enter Name" value={playerName} onChange={(e) => setPlayerName(e.target.value)} className="bg-slate-800 text-white px-4 py-2 rounded mb-3 text-center uppercase tracking-widest outline-none border border-slate-600 focus:border-blue-500" />
+                           <button onClick={submitScore} className="bg-yellow-500 hover:bg-yellow-400 text-yellow-900 font-bold px-4 py-1 rounded">Submit</button>
                         </div>
                       ) : (
                         <div className="bg-slate-800 p-6 rounded-lg max-w-md text-center mb-8 border border-slate-700 shadow-xl transform rotate-1 mx-4">
                           <p className="text-slate-300 italic">"{gameOverMsg || 'Generating roast...'}"</p>
                         </div>
                       )}
-
-                      <button 
-                        onClick={startGame}
-                        className="flex items-center gap-2 bg-white text-slate-900 px-6 py-3 rounded-full font-bold text-lg hover:bg-sky-50 transition-colors"
-                      >
-                        <RotateCcw className="w-5 h-5" />
-                        Try Again
+                      <button onClick={startGame} className="flex items-center gap-2 bg-white text-slate-900 px-6 py-3 rounded-full font-bold text-lg hover:bg-sky-50 transition-colors">
+                        <RotateCcw className="w-5 h-5" /> Try Again
                       </button>
                   </>
               )}
             </div>
           )}
+        </div>
+        
+        <div className="absolute bottom-2 text-slate-500 text-xs text-center pointer-events-none">
+           Drag Anywhere or Use WASD/Arrows to Move
         </div>
     </div>
   );
